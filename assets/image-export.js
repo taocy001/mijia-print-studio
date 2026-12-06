@@ -8,7 +8,11 @@ window.ImageExport=(()=>{
   const canvas=document.createElement('canvas'),wide=page.orientation==='landscape';
   canvas.width=wide?image.naturalHeight:image.naturalWidth;canvas.height=wide?image.naturalWidth:image.naturalHeight;
   const ctx=canvas.getContext('2d');
-  if(page.media===5009){ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI);ctx.drawImage(image,0,0);}
+  if(page.trim){
+   const {x,y,width,height}=page.trim;
+   canvas.width=width;canvas.height=height;
+   ctx.drawImage(image,x,y,width,height,0,0,width,height);
+  }else if(page.media===5009){ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI);ctx.drawImage(image,0,0);}
   else if(wide){ctx.translate(0,canvas.height);ctx.rotate(-Math.PI/2);ctx.drawImage(image,0,0);}
   else ctx.drawImage(image,0,0);
   return canvas.toDataURL('image/jpeg',.97);

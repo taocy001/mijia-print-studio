@@ -8,7 +8,10 @@ window.PaperPreview=(()=>{
   const canvas=document.createElement('canvas'),wide=page.orientation==='landscape';
   canvas.width=page.media===5009?360:wide?450:300;canvas.height=page.media===5009?360:wide?300:450;
   const c=canvas.getContext('2d');
-  if(page.media===5009){c.translate(canvas.width,canvas.height);c.rotate(Math.PI);c.drawImage(image,0,0,canvas.width,canvas.height);}
+  if(page.trim){
+   const {x,y,width,height}=page.trim;
+   c.drawImage(image,x,y,width,height,0,0,canvas.width,canvas.height);
+  }else if(page.media===5009){c.translate(canvas.width,canvas.height);c.rotate(Math.PI);c.drawImage(image,0,0,canvas.width,canvas.height);}
   else if(wide){c.translate(0,canvas.height);c.rotate(-Math.PI/2);c.drawImage(image,0,0,canvas.height,canvas.width);}
   else c.drawImage(image,0,0,canvas.width,canvas.height);
   const pixels=c.getImageData(0,0,canvas.width,canvas.height);

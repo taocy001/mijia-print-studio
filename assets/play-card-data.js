@@ -1,8 +1,8 @@
 /* Portable, deterministic content for printable card activities. No device state. */
 window.PlayCardData=(()=>{
  const catalog=[
-  {id:'deck',name:'插画扑克牌',group:'创意收藏',description:'十副画牌 · 单张、混搭、同点数或全副',rule:'四寸拼接相纸，上下各一张竖牌。',widthMM:76,heightMM:102},
-  {id:'poker',name:'花色插画对牌',group:'创意收藏',description:'一张四寸拼接纸，两幅花色插画',rule:'每组两幅，上下满版。',widthMM:102,heightMM:76},
+  {id:'deck',name:'插画扑克牌',group:'创意收藏',description:'十副画牌 · 单张、混搭、同点数或全副',rule:'四寸拼接相纸，上下各一张竖牌。',widthMM:74,heightMM:100},
+  {id:'poker',name:'花色插画对牌',group:'创意收藏',description:'一张四寸拼接纸，两幅花色插画',rule:'每组两幅，上下满版。',widthMM:100,heightMM:74},
   {id:'business',name:'个人名片',group:'日常实用',description:'把姓名、身份与联系方式交到对方手中',rule:'填写信息，沿裁切线剪下即可使用。',widthMM:85,heightMM:50},
   {id:'memory',name:'记忆配对',group:'聚会游戏',description:'用自己的照片玩翻牌找朋友',rule:'每张照片生成一对；翻面混放，每次翻两张，相同即可收走。',widthMM:40,heightMM:40},
   {id:'task',name:'任务抽签',group:'聚会游戏',description:'把家务、约会或聚会交给一张签',rule:'剪开后折起混放，每人抽一张，完成卡上的任务。',widthMM:65,heightMM:40},

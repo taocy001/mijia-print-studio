@@ -1,7 +1,7 @@
 /* Full-bleed portrait faces rotate onto the two tear-off panels of a 5014 sheet. */
 window.DeckPrint=(()=>{
  const suits=['♠','♥','♣','♦'],scopes={single:'单张',pair:'自由拼两张',rank:'同点数',deck:'全副牌'};
- // The 300 dpi print canvas runs to the tear edge. Inset only the corner labels.
+ // Measured from the finished card edge, inside the transport bleed.
  const cornerInset=5*300/25.4;
  const cache=new Map(),own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
  const validFace=n=>Number.isInteger(n)&&n>=0&&n<54;

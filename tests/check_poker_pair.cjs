@@ -38,8 +38,8 @@ const {chromium}=require('playwright');
      slots:pages[0].items.map(({x,y,w,h,item})=>[x,y,w,h,item.photoIndex??null]),
      filled:border.every(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data).slice(0,3).some(v=>v<245)),title:pendingPrint.pages[0].title};
    });
-   assert.deepEqual([result.media,result.copies,result.width,result.height],[5014,1,1216,1824]);
-   assert.deepEqual(result.slots,[[0,0,1216,912,null],[0,912,1216,912,null]]);assert.ok(result.filled);
+   assert.deepEqual([result.media,result.copies,result.width,result.height],[5014,1,1181,1748]);
+   assert.deepEqual(result.slots,[[0,0,1181,874,null],[0,874,1181,874,null]]);assert.ok(result.filled);
    sheets.push(result);await page.locator('#closeSheet').click();
   }
   assert.equal(new Set(sheets.map(s=>s.preview)).size,4);

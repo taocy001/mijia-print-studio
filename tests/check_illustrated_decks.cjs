@@ -26,15 +26,22 @@ const root=path.resolve(__dirname,'..');
   const chooseFace=(index)=>page.click('[data-deck-face="'+index+'"]');
   const view=()=>page.evaluate(async()=>{
    const plan=PlayCards.plan(),slots=plan.pages[0].items;await DeckPrint.ready(slots);
-   const image=physical(compose()),c=image.getContext('2d');
+   const finished=compose(),image=physical(finished),c=image.getContext('2d');
+   if(finished.width!==1181||finished.height!==1748||image.width!==1216||image.height!==1824)throw Error('incorrect sheet geometry');
+   const page=finished.getContext('2d'),left=17,top=38;
+   const pixel=(ctx,x,y)=>Array.from(ctx.getImageData(x,y,1,1).data).join();
+   // Both ends and the center perforation must survive placement in the wire image.
+   for(const y of [0,top-1,top,911,912,1785,1786,1823])for(const x of [0,16,17,610,1197,1198,1215]){
+    const insideX=Math.min(1180,Math.max(0,x-left)),insideY=Math.min(1747,Math.max(0,y-top));
+    if(pixel(c,x,y)!==pixel(page,insideX,insideY))throw Error('trimmed content or extended edge shifted');
+   }
    for(const s of slots){
     const ref=new Image();ref.src=s.item.src;await ref.decode();
     const probe=document.createElement('canvas');probe.width=s.w;probe.height=s.h;
     const t=probe.getContext('2d');t.translate(s.w,0);t.rotate(Math.PI/2);t.drawImage(ref,0,0,s.h,s.w);
-    const pixel=(ctx,x,y)=>Array.from(ctx.getImageData(x,y,1,1).data).join();
-    for(const [x,y] of [[0,0],[s.w-1,s.h-1],[s.w/2,s.h/2]])if(pixel(c,s.x+x,s.y+y)!==pixel(t,x,y))throw Error('wrong panel artwork or placement');
+    for(const [x,y] of [[0,0],[s.w-1,s.h-1],[s.w/2,s.h/2]])if(pixel(c,left+s.x+x,top+s.y+y)!==pixel(t,x,y))throw Error('wrong panel artwork or placement');
     // Locate pixels painted by the ivory label backgrounds on the final sheet.
-    const printed=c.getImageData(s.x,s.y,s.w,s.h).data,art=t.getImageData(0,0,s.w,s.h).data;
+    const printed=c.getImageData(left+s.x,top+s.y,s.w,s.h).data,art=t.getImageData(0,0,s.w,s.h).data;
     const inset=[Infinity,Infinity,Infinity,Infinity];
     for(let y=0;y<s.h;y++)for(let x=0;x<s.w;x++){
      const i=(y*s.w+x)*4;
@@ -78,6 +85,12 @@ const root=path.resolve(__dirname,'..');
   await reopen();await scope('deck');assert.equal(await page.locator('[data-deck-book]').count(),10);await page.click('[data-deck-book="court"]');await commit();
   await page.click('#printBtn');await page.waitForFunction(()=>sheetKind==='confirm'&&pendingPrint?.pages.length===27,null,{timeout:120000});
   assert.equal(await page.locator('.print-pages figure').count(),27);
+  const dimensions=await page.evaluate(async()=>{
+   const page=pendingPrint.pages[0];
+   async function size(src){const im=new Image();im.src=src;await im.decode();return [im.width,im.height];}
+   return [await size('data:image/jpeg;base64,'+page.base64),await size(page.preview),await size(await ImageExport.jpeg(page))];
+  });
+  assert.deepEqual(dimensions,[[1216,1824],[1181,1748],[1181,1748]]);
   const info=await page.evaluate(()=>({total:pendingPrint.pages.reduce((n,p)=>n+p.copies,0),last:pendingPrint.pages.at(-1).title,media:pendingPrint.pages.every(p=>p.media===5014)}));
   assert.equal(info.total,27);assert.ok(info.media);assert.match(info.last,/小王.*大王/);
   await page.click('#confirmSend');await page.waitForFunction(()=>sheetKind!=='confirm',null,{timeout:60000});

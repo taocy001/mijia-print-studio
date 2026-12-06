@@ -14,7 +14,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function icons(root=document){root.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));}icons();
 const MODES=[['photo','照片'],['template','模板'],['collage','拼图'],['polaroid','拍立得'],['calendar','月历'],['id','证件照'],['label','姓名贴'],['card','卡片'],['idcard','ID 卡贴']];
 const FILTERS=Tone.names.map(([id,name])=>[id,name,'none']);
-const PAPER={5009:['3 寸方形背胶纸','方形照片 · 背胶相纸','3 寸背胶'],5012:['6 寸相纸','102 × 152 mm','6 寸'],5014:['4 寸拼接相纸','整版上下两幅','4 寸拼接']};
+const PAPER={5009:['3 寸方形背胶纸','方形照片 · 背胶相纸','3 寸背胶'],5012:['6 寸相纸','100 × 148 mm','6 寸'],5014:['4 寸拼接相纸','整版上下两幅','4 寸拼接']};
 const PHOTO_BATCH_LIMIT=12;
 function photoBatchLimit(){return Math.min(screen.width,screen.height)>=600&&innerWidth>=768?12:6;}
 const failedDraftPhotos=new WeakSet();
@@ -47,7 +47,11 @@ CardArt.ready.then(schedule).catch(()=>toast('卡片素材加载失败，请重�
 NameLabels.ready.then(schedule).catch(()=>toast('姓名贴素材加载失败，请重新打开 App'));
 function ready(){return ['label','card'].includes(state.mode)||(state.mode==='calendar'&&(state.calendarLayout==='plain'||state.media===5014))||(state.photos.length>0&&state.photos.every(p=>images.has(p.src)));}
 function previewReady(){return ready()||MODES.some(([key])=>key===state.mode);}
+// Finished dimensions between the perforations at the printer's 300 dpi.
+const splitCardSheet=[Math.round(100*300/25.4),2*Math.round(74*300/25.4)];
+function isSplitCardSheet(){return state.media===5014&&state.mode==='card'&&['deck','poker'].includes(state.playCardKind);}
 function logicalSize(){
+ if(isSplitCardSheet())return [...splitCardSheet];
  if(state.media===5009)return [1040,1040];if(state.media===5014)return window.PhotoWorks?.splitHorizontal()?[1824,1216]:[1216,1824];
  let landscape=state.orientation==='landscape';
  if(state.orientation==='auto'&&window.PlayCards?.active())return PlayCards.orientation()==='landscape'?[1824,1216]:[1216,1824];
@@ -245,9 +249,26 @@ function printBleedInsets(){
  const photos=PhotoWorks.split()?PhotoWorks.splitIndices().map(i=>state.photos[i]).filter(Boolean):[PhotoWorks.owner()];
  return photos.some(needs)?[12,state.media===5009?12:35]:[0,0];
 }
+function splitCardTrim(){
+ const [width,height]=splitCardSheet;
+ return {x:Math.floor((1216-width)/2),y:Math.floor((1824-height)/2),width,height};
+}
+function bleedSlices(start,trim,output){
+ return [[0,1,0,start],[0,trim,start,trim],[trim-1,1,start+trim,output-trim-start]];
+}
 function physical(logical,mask=false){
  const canvas=document.createElement('canvas');canvas.width=state.media===5009?1040:1216;canvas.height=state.media===5009?1040:1824;const ctx=canvas.getContext('2d');
  ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+ if(isSplitCardSheet()){
+  // Copy the finished sheet pixel-for-pixel. Repeat only its outermost pixels
+  // into the transport overscan, including for the matching overcoat mask.
+  const trim=splitCardTrim();
+  const xs=bleedSlices(trim.x,trim.width,canvas.width),ys=bleedSlices(trim.y,trim.height,canvas.height);
+  ctx.imageSmoothingEnabled=false;
+  for(const [sx,sw,dx,dw] of xs)for(const [sy,sh,dy,dh] of ys)
+   ctx.drawImage(logical,sx,sy,sw,sh,dx,dy,dw,dh);
+  return canvas;
+ }
  if(state.media===5009){ctx.translate(1040,1040);ctx.rotate(Math.PI);ctx.drawImage(logical,0,0);}
  else if(logical.width>logical.height){ctx.translate(1216,0);ctx.rotate(Math.PI/2);ctx.drawImage(logical,0,0);}else ctx.drawImage(logical,0,0);
  const [edgeX,edgeY]=printBleedInsets();
@@ -522,7 +543,7 @@ async function prepareSinglePrintPages(labelPage=0,workIndices){
   for(const quality of [.92,.90,.85,.80]){jpeg=output.toDataURL('image/jpeg',quality);if(atob(jpeg.split(',')[1]).length<=1048576)break;}
   if(atob(jpeg.split(',')[1]).length>1048576)throw Error('作品数据较大，请减少拼图照片后重试');
   const oc=physical(compose(true,'mask',labelPage),true);const pixels=oc.getContext('2d').getImageData(0,0,oc.width,oc.height).data;let hasOc=false;for(let i=0;i<pixels.length;i+=4){if(pixels[i]>100){hasOc=true;break;}}
-  pages.push({ocMask:hasOc?oc.toDataURL('image/png').split(',')[1]:null,sharpen:photoSharpness(window.PhotoFlow?.multiple()?PhotoFlow.pagePhotos()[0]:state.mode==='collage'&&!capacity?state.photos[0]:active()),copies:window.PhotoFlow?.multiple()?1:state.copies||1,threshold:(state.mode==='label'?null:window.PhotoFlow?.multiple()?PhotoFlow.pagePhotos()[0]:state.mode==='collage'&&!capacity?state.photos[0]:active())?.coatThreshold||state.coatThreshold||100,base64:jpeg.split(',')[1],preview:logical.toDataURL('image/jpeg',.72),media:state.media,title:MODES.find(m=>m[0]===state.mode)[1],orientation:logical.width===logical.height?'square':logical.width>logical.height?'landscape':'portrait'});
+  pages.push({...(isSplitCardSheet()?{trim:splitCardTrim()}:{}),ocMask:hasOc?oc.toDataURL('image/png').split(',')[1]:null,sharpen:photoSharpness(window.PhotoFlow?.multiple()?PhotoFlow.pagePhotos()[0]:state.mode==='collage'&&!capacity?state.photos[0]:active()),copies:window.PhotoFlow?.multiple()?1:state.copies||1,threshold:(state.mode==='label'?null:window.PhotoFlow?.multiple()?PhotoFlow.pagePhotos()[0]:state.mode==='collage'&&!capacity?state.photos[0]:active())?.coatThreshold||state.coatThreshold||100,base64:jpeg.split(',')[1],preview:logical.toDataURL('image/jpeg',.72),media:state.media,title:MODES.find(m=>m[0]===state.mode)[1],orientation:logical.width===logical.height?'square':logical.width>logical.height?'landscape':'portrait'});
  }}finally{if(split)PhotoWorks.setSplitPrintIndices(null);state.active=original;state.mode=originalMode;state.templateId=originalTemplate;if(workMode){PhotoWorks.activate();PhotoWorks.restoreFocus(workFocus);Object.assign(state,workView);}peek=wasPeek;await TemplateStudio?.ensureCurrent();}
  return pages;
 }
@@ -532,7 +553,7 @@ async function confirmPrint(workIndices){
  if(works&&!selected.length)return;if(!works&&window.PhotoFlow?.enabled()&&PhotoFlow.missing()){PhotoFlow.openMissing();return;}if(!ready())return;
  if(preparingPrintPreview)return;preparingPrintPreview=true;updateStatus();
  try{const pages=await preparePrintPages(selected||workIndices);if(!pages.length)return;const encoder=new TextEncoder();
-  const payloadBytes=pages.reduce((n,{preview,...page})=>n+encoder.encode(JSON.stringify(page)).length+1,120);
+  const payloadBytes=pages.reduce((n,{preview,trim,...page})=>n+encoder.encode(JSON.stringify(page)).length+1,120);
   if(payloadBytes>42000000)throw Error('本批打印数据超过 42 MB，请减少照片后分批打印；可先保存作品以保留全部照片');
   pendingPrint={pages,workIndices:selected};
   const omitted=works?PhotoWorks.candidateIndices().filter(i=>PhotoWorks.missing(i)):[];
@@ -588,7 +609,7 @@ $('sheetBody').addEventListener('click',async e=>{
  else if(b.id==='releaseBluetooth'){await deviceAction(b,'release');}else if(b.id==='airprintLayout'){await deviceAction(b,'airprintLayout',!native.airprintSplice);}else if(b.id==='systemBluetooth')bridge('bluetoothSettings');
  else if(b.id==='confirmSend'){
   poll();if(detectedPaper()&&native.device.ribbon===0){toast('色带余量为 0 张，请更换色带。');return;}if(native.busy||native.unresolved){toast('当前任务尚未结束，请先查看打印记录');return;}if(!native.permission||!pendingPrint||!detectedPaper()||pendingPrint.pages.some(p=>(p.media===5014?5012:p.media)!==detectedPaper())){toast('请先识别相纸，再重新预览');return;}b.disabled=true;const p=pendingPrint;let result;
-  try{result=JSON.parse(await bridge('printBatch',JSON.stringify(p.pages.map(({preview,...page})=>page)))||'{}');}catch(err){result={error:'打印请求未确认，请检查任务'};}
+  try{result=JSON.parse(await bridge('printBatch',JSON.stringify(p.pages.map(({preview,trim,...page})=>page)))||'{}');}catch(err){result={error:'打印请求未确认，请检查任务'};}
   if(result.ok){closeSheet();poll();toast(result.simulated?'已加入模拟队列':window.BrowserTransport?'已加入打印队列':'正在连接打印机，准备传送照片');}else{b.disabled=false;poll();if(!failureDialog?.open)showPrintFailure({token:'submit-'+Date.now()+'-'+(result.error||''),phase:'rejected',message:result.error||'无法提交打印，请检查设备'});}
  }else if(b.id==='reconcileJob'){bridge('reconcile');closeSheet();}
  else if(b.id==='resolveUnknown'){bridge('resolveUnknown');closeSheet();}else if(b.id==='cancelJob'){if(native.job?.phase==='prepared')bridge('discardPrepared');else bridge('cancel');closeSheet();}
