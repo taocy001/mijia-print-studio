@@ -1,21 +1,26 @@
 # 留影工坊 · Mijia Print Studio
 
-给米家桌面照片打印机 2 做一个随手可用的工作台。在 Android 或电脑浏览器里排好照片、月历和扑克牌，通过蓝牙印出来。非小米官方应用。
+用米家桌面照片打印机 2，把照片放进插画模板，或从十副主题扑克里挑两张喜欢的牌，拼在一张相纸上。支持 Android 和电脑浏览器，非小米官方应用。
 
-[下载 Android 测试版](https://github.com/taocy001/mijia-print-studio/releases) · Android 12 及以上 · 支持 3 寸方形背胶、6 寸及两张 4 寸拼接相纸
+[Android 测试版发布页](https://github.com/taocy001/mijia-print-studio/releases) · Android 12 及以上 · 3 寸方形背胶、6 寸及 4 寸拼接相纸
 
-## 把照片做成纪念卡
+## 照片模板 · 把人像装进太空舱
 
-![电脑编辑器中，宇航员肖像放进「银河任意门」模板](docs/screenshots/portrait-template.jpg)
+| 用自己的照片挑模板 | 「银河任意门」成品预览 |
+| --- | --- |
+| <img src="docs/screenshots/template-browser.jpg" alt="手机模板图库，宇宙奇想分类中的模板带有照片预览" width="230"> | <img src="docs/screenshots/portrait-template.jpg" alt="电脑编辑器中，宇航员肖像装进太空舱舷窗" width="640"> |
 
-选照片、套模板，拖动或缩放到合适的位置。还可以拼照片条、给证件照换底色，或把一句悄悄话藏进覆膜。图中使用 NASA 公共领域肖像。[照片来源](tests/fixtures/faces/SOURCES.txt)
+一张人像可以放进舷窗，两张合照可以排成双人便当。按美食茶歇、宇宙奇想、自然旅行等主题挑模板，再拖动或缩放每张照片。图中肖像来自 NASA。[照片来源](tests/fixtures/faces/SOURCES.txt)
 
-## 一张相纸的三种用法
+## 插画扑克牌 · 两张牌，一张相纸
 
-| 印一张月历 | 挑两张喜欢的牌 | 拼在同一张纸上 |
+| ① 选牌组 | ② 上下幅自由混搭 | ③ 看排版，再打印 |
 | --- | --- | --- |
-| ![二月月历，显示农历与春节假期](docs/screenshots/calendar.jpg) | ![选牌器中正在给下幅挑选世界风景牌](docs/screenshots/card-picker.jpg) | ![打印前检查上幅宫廷牌、下幅威尼斯风景牌](docs/screenshots/mixed-print.jpg) |
-| 选月份，印出节气、农历和假期。 | 十副插画牌组可跨组混搭，也可选四种花色的同一点数或整副牌。 | 两张 4 寸共用一张 6 寸纸。只选一张牌时，下幅留白。 |
+| ![十副插画牌组的封面](docs/screenshots/card-collections.jpg) | ![上幅选宫廷黑桃 K，下幅从世界风景中选威尼斯](docs/screenshots/card-picker.jpg) | ![宫廷与威尼斯两张牌在同一张六寸纸上的打印预览](docs/screenshots/mixed-print.jpg) |
+
+十副牌涵盖宫廷、世界风景、中国历史人物、社会讽刺、中国与希腊神话、中外历史事件、诗词和计算机史。六寸拼接纸上可以只印一张，下幅留空；也可以印同点数的四种花色，或一次印完含大小王的 54 张牌（27 张相纸）。
+
+也可以用留影工坊制作[农历月历](docs/screenshots/calendar.jpg)、姓名贴和证件照。
 
 ## 开始打印
 

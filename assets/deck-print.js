@@ -1,6 +1,8 @@
 /* Full-bleed portrait faces rotate onto the two tear-off panels of a 5014 sheet. */
 window.DeckPrint=(()=>{
  const suits=['♠','♥','♣','♦'],scopes={single:'单张',pair:'自由拼两张',rank:'同点数',deck:'全副牌'};
+ // The 300 dpi print canvas runs to the tear edge. Inset only the corner labels.
+ const cornerInset=5*300/25.4;
  const cache=new Map(),own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
  const validFace=n=>Number.isInteger(n)&&n>=0&&n<54;
  function clean(out,v){
@@ -39,7 +41,7 @@ window.DeckPrint=(()=>{
   const joker=item.index>=52,em=width*(joker?.058:.10);
   const letters=joker?Array.from('JOKER'):[item.rank,suits[item.suit]];
   const bw=(item.rank==='10'?1.45:1.13)*em,bh=joker?5.2*em:1.72*em;
-  ctx.save();ctx.translate(width*.022,height*.02);
+  ctx.save();ctx.translate(cornerInset,cornerInset);
   ctx.fillStyle='#fff4db';ctx.fillRect(0,0,bw,bh);
   ctx.strokeStyle='#786f5a';ctx.lineWidth=Math.max(1,width*.0014);ctx.strokeRect(0,0,bw,bh);
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=item.suit%2?'#a22c2c':'#18262b';

@@ -26,13 +26,26 @@ const root=path.resolve(__dirname,'..');
   const chooseFace=(index)=>page.click('[data-deck-face="'+index+'"]');
   const view=()=>page.evaluate(async()=>{
    const plan=PlayCards.plan(),slots=plan.pages[0].items;await DeckPrint.ready(slots);
-   const image=compose(),c=image.getContext('2d');
+   const image=physical(compose()),c=image.getContext('2d');
    for(const s of slots){
     const ref=new Image();ref.src=s.item.src;await ref.decode();
     const probe=document.createElement('canvas');probe.width=s.w;probe.height=s.h;
     const t=probe.getContext('2d');t.translate(s.w,0);t.rotate(Math.PI/2);t.drawImage(ref,0,0,s.h,s.w);
     const pixel=(ctx,x,y)=>Array.from(ctx.getImageData(x,y,1,1).data).join();
     for(const [x,y] of [[0,0],[s.w-1,s.h-1],[s.w/2,s.h/2]])if(pixel(c,s.x+x,s.y+y)!==pixel(t,x,y))throw Error('wrong panel artwork or placement');
+    // Locate pixels painted by the ivory label backgrounds on the final sheet.
+    const printed=c.getImageData(s.x,s.y,s.w,s.h).data,art=t.getImageData(0,0,s.w,s.h).data;
+    const inset=[Infinity,Infinity,Infinity,Infinity];
+    for(let y=0;y<s.h;y++)for(let x=0;x<s.w;x++){
+     const i=(y*s.w+x)*4;
+     if(printed[i]!==255||printed[i+1]!==244||printed[i+2]!==219)continue;
+     if(Math.max(255-art[i],Math.abs(244-art[i+1]),Math.abs(219-art[i+2]))<16)continue;
+     inset[0]=Math.min(inset[0],x);inset[1]=Math.min(inset[1],y);
+     inset[2]=Math.min(inset[2],s.w-1-x);inset[3]=Math.min(inset[3],s.h-1-y);
+    }
+    // A 2 mm trim on any edge must still leave about 3 mm of illustration.
+    const pxPerMm=300/25.4;
+    if(!inset.every(n=>Math.abs(n/pxPerMm-5)<.2&&n/pxPerMm-2>2.8))throw Error('corner trim clearance: '+inset);
    }
    return {cards:plan.totalCards,pages:plan.pages.length,first:slots.map(s=>s.item.deck+':'+s.item.index),
     lower:Array.from(c.getImageData(604,1370,1,1).data),catalog:Object.keys(DeckCatalog).length};
@@ -55,6 +68,8 @@ const root=path.resolve(__dirname,'..');
   await scope('pair');await chooseBook('verse');await page.click('[data-deck-rank="6"]');await chooseFace(26);
   await page.click('[data-deck-slot="lower"]');await chooseBook('compute');await page.click('[data-deck-rank="13"]');await chooseFace(53);
   await commit();const pair=await view();assert.equal(pair.pages,1);assert.deepEqual(pair.first,['verse:26','compute:53']);
+  await reopen();await page.click('[data-deck-slot="lower"]');await page.click('[data-deck-rank="12"]');await chooseFace(48);
+  await commit();assert.deepEqual((await view()).first,['verse:26','compute:48']);
   await reopen();await page.click('[data-deck-slot="lower"]');await chooseBook('verse');await chooseFace(26);
   await commit();assert.deepEqual((await view()).first,['verse:26','verse:26']);
   await reopen();await scope('rank');assert.equal(await page.locator('[data-deck-group]').count(),14);await page.click('[data-deck-group="6"]');
