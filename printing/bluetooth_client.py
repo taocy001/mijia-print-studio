@@ -103,6 +103,9 @@ class BluetoothClient:
         try:line=self.lines.get(timeout=max(.01,deadline-time.monotonic()))
         except queue.Empty:raise TimeoutError(self.diagnostic('Bluetooth response timeout'))
         if line.startswith('INFO '):self.transport_info=line[5:]
+        if re.fullmatch(r'ERROR connection timeout at RFCOMM channel (?:[1-9]|[12][0-9]|30)', line):
+            self.phase = 'open RFCOMM channel'
+            raise TimeoutError(self.diagnostic(line))
         if line.startswith('ERROR'):raise IOError(self.diagnostic(line))
         if line.startswith('DATA '):self.buffer.extend(bytes.fromhex(line[5:]))
         return line

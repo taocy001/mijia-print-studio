@@ -10,6 +10,7 @@ window.TemplateCollection=(()=>{
   party:['purikura-1','purikura-2','purikura-4','together-1','together-2','studio-1','studio-2','season-2','y2k-1','y2k-2'].map(x=>'booth-v2-'+x),
   art:[...['journal-2','journal-3','comic-1','comic-3','comic-4','magazine-1'].map(x=>'booth-v2-'+x),'booth-puzzle-1',...['splash','paper','ink'].map(x=>'studio-blend-'+x)]
  };
+ for(const e of StoryTemplates.catalog)byGroup[e.group].push(e.id);
  const membership=new Map(Object.entries(byGroup).flatMap(([g,ids])=>ids.map(id=>[id,g])));
  return{groups,byGroup,includes:id=>membership.has(id),group:id=>membership.get(id)};
 })();

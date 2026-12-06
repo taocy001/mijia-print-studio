@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix='liuying-desktop-test-') as folder:
    sharing=ctx.request.get(url+'/api/sharing').json();assert sharing['current']==url and not sharing['lan'] and sharing['addresses']==[] and 'code' not in sharing
    photo=Image.new('RGB',(800,1200),'#dce8e6');draw=ImageDraw.Draw(photo);draw.ellipse((270,180,530,440),fill='#e4b98c');draw.rounded_rectangle((190,440,610,1050),70,fill='#356690');buf=io.BytesIO();photo.save(buf,'PNG')
    with page.expect_file_chooser() as choice:page.locator('#addFirst').click()
-   choice.value.set_files({'name':'portrait.png','mimeType':'image/png','buffer':buf.getvalue()});page.wait_for_function('state.photos.length===1')
+   choice.value.set_files({'name':'portrait.png','mimeType':'image/png','buffer':buf.getvalue()});page.locator('#galleryContinue').click();page.wait_for_function('state.photos.length===1')
    src=page.evaluate('active().src');assert ctx.request.get(url+src).status==200
    other=b.new_context();assert other.request.get(url+src).status==401
    assert other.request.get(url+'/api/sharing').status==401

@@ -20,5 +20,5 @@ body.layer-editing .dock{display:none}body.layer-editing .app{padding-bottom:60v
 
 .progress-track{overflow:hidden}
 #jobProgress.indeterminate{animation:print-wait 1.6s ease-in-out infinite}
-@keyframes print-wait{0%,100%{transform:translateX(0)}50%{transform:translateX(185%)}}
+@keyframes print-wait{0%,100%{opacity:.18}50%{opacity:.45}}
 @media(prefers-reduced-motion:reduce){#jobProgress.indeterminate{animation:none}}

@@ -39,7 +39,8 @@ window.CropEditor=(()=>{
   let width,pad,tx,ty,cw,ch;
   const complete=false;
   // Every editor mode uses the same paper bounds; changing controls never changes its scale.
-  if(document.body.classList.contains('landscape')||(!!window.BrowserTransport&&innerWidth>=1000&&matchMedia('(pointer:fine)').matches)){
+  if(document.body.classList.contains('landscape')&&!document.body.classList.contains('desktop-editor')){const r=$('board').getBoundingClientRect();width=Math.min(r.width,r.height*w/h);pad=0;stage.style.width=width+'px';}
+  else if(document.body.classList.contains('landscape')||(!!window.BrowserTransport&&innerWidth>=1000&&matchMedia('(pointer:fine)').matches)){
    const rect=$('board').getBoundingClientRect(),scale=Math.max(.01,Math.min((rect.width-12)/w,(rect.height-12)/h));
    pad=Math.max(1,Math.round(6/scale));width=(w+pad*2)*scale;stage.style.width=width+'px';
   }else{stage.style.removeProperty('width');width=stage.clientWidth||411;pad=0;}
@@ -73,7 +74,7 @@ window.CropEditor=(()=>{
   const tolerance=6*canvas.width/Math.max(1,canvas.clientWidth),sx=!pinch&&g.ex>0&&Math.abs(snapRaw.x*g.ex)<tolerance,sy=!pinch&&multi&&g.ey>0&&Math.abs(snapRaw.y*g.ey)<tolerance;
   if(g.ex)p.x=sx?0:snapRaw.x;if(multi&&g.ey)p.y=sy?0:snapRaw.y;
   snapGuide=sx||sy?{frame:target,x:sx,y:sy}:null;
-  if(multi&&old.d&&now.d)p.zoom=Math.max(1,Math.min(4,(p.zoom||1)*now.d/old.d));
+  if(multi&&old.d&&now.d)p.zoom=clampPhotoZoom((p.zoom||1)*now.d/old.d);
   if(pinch)snapRaw=null;schedule();
  }
  canvas.addEventListener('touchstart',e=>{if(browsing()&&e.touches.length<2)return;if(!view||peek)return;const chosen=e.touches.length===1?choose(toPaper(e.touches[0])):null;beginGesture();previous=geometry(e.touches);if(e.touches.length===1){start=previous;target=chosen;axis=target&&canvas.classList.contains('photo-draggable')?'photo':null;if(axis==='photo')e.preventDefault();}else{e.preventDefault();axis='multi';target=target||frame;}},{passive:false});
@@ -88,7 +89,7 @@ window.CropEditor=(()=>{
  canvas.addEventListener('pointerdown',e=>{if(browsing())return;if(e.pointerType==='mouse'&&e.button===0){const chosen=choose(toPaper(e));beginGesture();mouse=gesturePoint(e);target=chosen;canvas.setPointerCapture(e.pointerId);}});
  canvas.addEventListener('pointermove',e=>{if(browsing())return;if(mouse){const p=gesturePoint(e);move(p,mouse,true);mouse=p;}});
  for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{if(e.pointerType!=='touch')resetGesture();mouse=null;});
- canvas.addEventListener('wheel',e=>{displayLock=null;if(!e.ctrlKey||!frame)return;e.preventDefault();window.EditHistory?.begin('wheel',frame.p);frame.p.facePending=false;frame.p.zoom=Math.max(1,Math.min(4,(frame.p.zoom||1)*(e.deltaY>0?.9:1.1)));window.EditHistory?.defer();schedule();},{passive:false});
+ canvas.addEventListener('wheel',e=>{displayLock=null;if(!e.ctrlKey||!frame)return;e.preventDefault();window.EditHistory?.begin('wheel',frame.p);frame.p.facePending=false;frame.p.zoom=clampPhotoZoom((frame.p.zoom||1)*(e.deltaY>0?.9:1.1));window.EditHistory?.defer();schedule();},{passive:false});
  window.addEventListener('resize',()=>{resetGesture();render();LayerEditor.refresh();});
  schedule();return {render,geometry:()=>view,toPaper,lockDisplay,unlockDisplay,resetGesture};
 })();

@@ -28,7 +28,7 @@ window.PreviewActions=(()=>{
   const dx=e.clientX-g.x,dy=e.clientY-g.y;
   if(g.area==='empty'&&!g.axis&&Math.hypot(dx,dy)<8){
    suppressUntil=performance.now()+500;const room=photoBatchLimit()-state.photos.length;if(room>0)bridge('pick',room);else toast('照片已满，请先移除一张照片');
-  }else if(g.area==='background'&&g.axis==='horizontal'&&Math.abs(dx)>=36&&Math.abs(dx)>Math.abs(dy)*1.4){suppressUntil=performance.now()+500;step(dx<0?1:-1);}
+  }else if((g.area==='background'||g.area==='empty'&&(enabled()||window.EffectBrowser?.kind()==='templates'))&&g.axis==='horizontal'&&Math.abs(dx)>=36&&Math.abs(dx)>Math.abs(dy)*1.4){suppressUntil=performance.now()+500;step(dx<0?1:-1);}
  }
  function stop(e){e.stopImmediatePropagation();}
  canvas.addEventListener('touchstart',e=>{

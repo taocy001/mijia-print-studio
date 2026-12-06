@@ -127,6 +127,22 @@ class WebBluetoothTests(unittest.TestCase):
         self.assertNotIn('phase',samples[-1])
         self.assertEqual(sum(method=='print-job' for method,_ in self.calls),1)
 
+    def test_live_color_is_read_from_printer_not_job_substate(self):
+        original=self.rpc
+        states=iter([3,3,9])
+        colors=iter(['3018','3019'])
+        def rpc(method,params):
+            if method=='get-job-info':
+                return [{'job-id':42,'job-state':next(states),'job-sub-state':3005}]
+            if method=='get_prop' and params==['printer-sub-state']:
+                return [next(colors)]
+            return original(method,params)
+        samples=[]
+        with patch.object(self,'rpc',side_effect=rpc),patch('printing.bluetooth_printer.time.sleep'):
+            self.assertTrue(self.printer.print_photo([self.photo],log=lambda _:None,on_progress=samples.append))
+        self.assertEqual([s['device']['printer-sub-state'] for s in samples if s.get('device',{}).get('job-state')==3],[3018,3019])
+        self.assertEqual(samples[-1]['device']['job-state'],9)
+
     def test_completed_job_clears_intent(self):
         self.assertTrue(self.printer.print_photo([self.photo], log=lambda _: None))
         self.assertFalse(self.printer.intent.exists())

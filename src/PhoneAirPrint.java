@@ -112,6 +112,7 @@ final class PhoneAirPrint implements LocalHttp.Handler {
   try{
    require(req.version==0x101||req.version==0x200,0x503,"Unsupported IPP version");compact();
    for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);if(row.getString("phase").equals("receiving")&&System.currentTimeMillis()-row.getLong("created")>300000){row.put("phase","aborted");failure(row,"receiving","AirPrint 接收超时，照片未发送到打印机");save();}}
+   if(req.code==2||req.code==4||req.code==5||req.code==6||req.code==11)PrinterStatus.demand(context);
    if(req.code==11)capabilities(response,uri);
    else if(req.code==4){require(accepting(),0x507,"Connect printer on phone");validate(req);}
    else if(req.code==2||req.code==5||req.code==6){

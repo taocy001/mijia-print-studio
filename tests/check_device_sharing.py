@@ -28,7 +28,7 @@ with sync_playwright() as p:
  page.goto('http://127.0.0.1:8634/');page.locator('input[name=code]').fill(info['code']);page.get_by_role('button',name='连接',exact=True).click();page.wait_for_function('window.BrowserTransport&&window.TemplateStudio');page.evaluate('LayerEditor.ready')
  buf=io.BytesIO();Image.new('RGB',(900,1200),'#698d82').save(buf,'PNG')
  with page.expect_file_chooser() as chooser:page.locator('#addFirst').click()
- chooser.value.set_files({'name':'sample.png','mimeType':'image/png','buffer':buf.getvalue()})
+ chooser.value.set_files({'name':'sample.png','mimeType':'image/png','buffer':buf.getvalue()});page.locator('#galleryContinue').click()
  page.wait_for_function('state.photos.length===1')
  src=page.evaluate('active().src');assert page.request.get('http://127.0.0.1:8634'+src).status==200
  other=browser.new_context(bypass_csp=True);other_page=other.new_page();other_page.goto('http://127.0.0.1:8634/');other_page.locator('input[name=code]').fill(info['code']);other_page.get_by_role('button',name='连接',exact=True).click();other_page.wait_for_function('window.BrowserTransport&&window.TemplateStudio')

@@ -17,7 +17,9 @@ const FILTERS=Tone.names.map(([id,name])=>[id,name,'none']);
 const PAPER={5009:['3 寸方形背胶纸','方形照片 · 背胶相纸','3 寸背胶'],5012:['6 寸相纸','102 × 152 mm','6 寸'],5014:['4 寸拼接相纸','整版上下两幅','4 寸拼接']};
 const PHOTO_BATCH_LIMIT=12;
 function photoBatchLimit(){return Math.min(screen.width,screen.height)>=600&&innerWidth>=768?12:6;}
+const failedDraftPhotos=new WeakSet();
 const defaults={mode:'photo',media:5012,orientation:'auto',fit:'cover',border:0,gap:16,filter:'none',caption:'',lunar:true,month:new Date().toISOString().slice(0,7),label:'名字，留在喜欢的东西上',subtitle:'THIS BELONGS TO ME',idSize:'35x45',photos:[],active:0};
+let preparingPrintPreview=false,editorScriptsLoaded=false;
 let state={...defaults},native={},images=new Map(),peek=false,sheetKind='',toastTimer,renderQueued=false,pendingPrint=null;
 try{const old=JSON.parse(localStorage.getItem(window.STUDIO_DRAFT_KEY||'liuying-draft')||'null');if(old)state={...defaults,...old};}catch(e){}
 if(!MODES.some(m=>m[0]===state.mode))state.mode='photo';if(!PAPER[state.media])state.media=5012;if(state.sixLayout===undefined)state.sixLayout=state.media===5014?5014:5012;
@@ -48,26 +50,41 @@ function previewReady(){return ready()||MODES.some(([key])=>key===state.mode);}
 function logicalSize(){
  if(state.media===5009)return [1040,1040];if(state.media===5014)return window.PhotoWorks?.splitHorizontal()?[1824,1216]:[1216,1824];
  let landscape=state.orientation==='landscape';
+ if(state.orientation==='auto'&&window.PlayCards?.active())return PlayCards.orientation()==='landscape'?[1824,1216]:[1216,1824];
  if(state.orientation==='auto'&&state.mode==='card')return CardArt.spec().orientation==='landscape'?[1824,1216]:[1216,1824];
  if(state.orientation==='auto'&&state.mode==='idcard')return state.idCardOrientation==='portrait'?[1824,1216]:[1216,1824];
  if(state.orientation==='auto'){const p=active();landscape=['photo','template'].includes(state.mode)&&p&&p.width>p.height;}
  return landscape?[1824,1216]:[1216,1824];
 }
-function schedule(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;render();save();});}
-async function loadPhoto(p){let image=images.get(p.src);if(!image){image=new Image();image.src=p.src;await image.decode();images.set(p.src,image);}p.width=image.naturalWidth;p.height=image.naturalHeight;}
-async function addPhotos(list){
+function schedule(){if(!editorScriptsLoaded||renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;render();save();});}
+async function loadPhoto(p,signal){
+ let image=images.get(p.src);
+ if(!image){
+  image=new Image();
+  const stop=()=>image.removeAttribute('src');
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort',stop,{once:true});
+  try{image.src=p.src;await image.decode();signal?.throwIfAborted();images.set(p.src,image);}
+  finally{signal?.removeEventListener('abort',stop);}
+ }
+ p.width=image.naturalWidth;p.height=image.naturalHeight;
+}
+async function addPhotos(list,requireAll=false){
  window.EffectBrowser?.exit(false);
  const retainedWork=window.PhotoWorks?.enabled()&&PhotoWorks.capacity()>1?PhotoWorks.owner():null;
- const draft=state,added=[],fresh=list.slice(0,Math.max(0,photoBatchLimit()-state.photos.length)).map(p=>({...p,turn:0,zoom:1,x:0,y:0,filter:'none',sharpen:0,facePending:true,caption:'',templateId:window.PhotoFlow?.inheritedTemplate()||null,overlays:[],fit:'cover',border:0}));
- let full=list.length>fresh.length;
+ const draft=state,loaded=[],fresh=list.slice(0,Math.max(0,photoBatchLimit()-state.photos.length)).map(p=>({...p,turn:0,zoom:1,x:0,y:0,filter:'none',sharpen:0,facePending:true,caption:'',templateId:window.PhotoFlow?.inheritedTemplate()||null,overlays:[],fit:'cover',border:0}));
  for(const p of fresh){
-  try{await loadPhoto(p);}catch(e){if(state===draft)toast('照片未能载入');continue;}
+  try{await loadPhoto(p);}
+  catch(e){if(state!==draft)return;if(requireAll)throw Error('部分照片未载入，请重试导入');toast('照片未能载入');continue;}
   if(state!==draft)return;
-  if(state.photos.length>=photoBatchLimit()){full=true;break;}
-  state.photos.push(p);added.push(p);
+  loaded.push(p);
  }
- if(state!==draft)return;
- window.PhotoWorks?.added(added,retainedWork);
+ const room=Math.max(0,photoBatchLimit()-state.photos.length),added=loaded.slice(0,room);
+ const full=fresh.length<list.length||loaded.length>room;
+ if(requireAll&&added.length!==list.length)throw Error('可用位置已变化，请重新确认勾选的照片');
+ for(const [i,p] of added.entries())window.PhotoWorks?.prepareAddition(p,!state.photos.length&&i===0);
+ state.photos.push(...added);
+ if(added.length){save();schedule();}
  const selected=retainedWork&&state.photos.includes(retainedWork)?retainedWork:added.find(p=>state.photos.includes(p));
  if(selected){applyPendingFaceCrop();selectPhoto(state.photos.indexOf(selected));}
  if(full)toast(`当前屏幕最多添加 ${photoBatchLimit()} 张照片`);schedule();return added;
@@ -91,11 +108,13 @@ window.nativeEvent=async({type,value})=>{
 function rounded(ctx,x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke();}}
 function text(ctx,string,x,y,size,color='#354d40',align='center',font='sans-serif',maxWidth){ctx.font=`${size}px ${font}`;ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(string,x,y,maxWidth);}
 let collectingPhotoFrames=false,photoFrames=[],printPreview=null,composingFrames=null;
+const MIN_PHOTO_ZOOM=.1,MAX_PHOTO_ZOOM=4;
+function clampPhotoZoom(zoom){return Math.max(MIN_PHOTO_ZOOM,Math.min(MAX_PHOTO_ZOOM,zoom));}
 function photoGeometry(p,w,h,overrideFit){
  const image=window.CutoutEditor?CutoutEditor.source(p):images.get(p.src),turn=peek?0:((p.turn||0)%4+4)%4;
  const iw=turn%2?image.naturalHeight:image.naturalWidth,ih=turn%2?image.naturalWidth:image.naturalHeight;
- const fit=peek?'contain':overrideFit||p.fit||state.fit,base=fit==='contain'?Math.min(w/iw,h/ih):Math.max(w/iw,h/ih),scale=base*(peek?1:Math.max(1,p.zoom||1));
- const dw=iw*scale,dh=ih*scale,ex=Math.max(0,(dw-w)/2),ey=Math.max(0,(dh-h)/2);
+ const fit=peek?'contain':overrideFit||p.fit||state.fit,base=fit==='contain'?Math.min(w/iw,h/ih):Math.max(w/iw,h/ih),zoom=peek?1:clampPhotoZoom(p.zoom||1),scale=base*zoom;
+ const dw=iw*scale,dh=ih*scale,ex=(zoom<1?Math.abs(dw-w):Math.max(0,dw-w))/2,ey=(zoom<1?Math.abs(dh-h):Math.max(0,dh-h))/2;
  const dx=(peek?0:Math.max(-1,Math.min(1,p.x||0)))*ex,dy=(peek?0:Math.max(-1,Math.min(1,p.y||0)))*ey;
  return {image,mirror:!!p.mirror,tone:peek?'none':filter(p)[0],turn,scale,dw,dh,ex,ey,dx,dy,filterCSS:'none'};
 }
@@ -187,7 +206,7 @@ function drawPanel(ctx,x,y,w,h,photos){
  else drawPhoto(ctx,first,x+margin,y+margin,innerW,innerH);
  if(caption){const band=Math.max(65,h*.065);ctx.fillStyle='#fffef5e8';ctx.fillRect(x,y+h-band,w,band);text(ctx,caption,x+w/2,y+h-band/2,Math.min(w*.031,43),'#52624c','center','sans-serif',w*.9);}
 }
-function compose(includeLayers=true,layerMode='photo',labelPage=0){
+function compose(includeLayers=true,layerMode='photo',labelPage=window.PlayCards?.active()?(state.playCardPage||0):0){
  if(window.PhotoWorks?.splitHorizontal()){
   const photoStart=photoFrames.length,emptyStart=emptyPhotoFrames.length;
   const source=PhotoWorks.canonical(()=>compose(includeLayers,layerMode,labelPage));
@@ -196,6 +215,13 @@ function compose(includeLayers=true,layerMode='photo',labelPage=0){
   const result=document.createElement('canvas');result.width=1824;result.height=1216;const target=result.getContext('2d');target.translate(0,1216);target.rotate(-Math.PI/2);target.drawImage(source,0,0);return result;
  }
  const [w,h]=logicalSize(),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');ctx.labelBatchOffset=labelPage*NameLabels.count();ctx.fillStyle='#ffffff';ctx.fillRect(0,0,w,h);
+ if(window.PlayCards?.active()){
+  PlayCards.paint(ctx,w,h,labelPage);if(layerMode==='mask'){ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);}window.StudioExtras?.paintCoat(ctx,w,h,[],layerMode);if(includeLayers&&window.LayerEditor){LayerEditor.paint(ctx,w,h,LayerEditor.legacyList(),layerMode);LayerEditor.paint(ctx,w,h,LayerEditor.paperList(),layerMode);}
+  if(state.playCardKind==='deck'&&state.playCardConfigs.deck.scope==='single'&&state.media===5014){
+   ctx.fillStyle=layerMode==='mask'?'black':'white';ctx.fillRect(0,h/2,w,h/2);
+  }
+  return canvas;
+ }
  if(peek&&active()){drawPhoto(ctx,active(),0,0,w,h,'contain');return canvas;}
  const photos=state.mode==='collage'?(window.PhotoFlow?.pagePhotos()||state.photos):[active()];
  const frames=[],previousFrames=composingFrames;composingFrames=frames;
@@ -244,12 +270,12 @@ function renderEditor(){
  $('paperTag').textContent=PAPER[state.media][2];$('gestureHint').textContent=has&&state.mode!=='label'?'上下滑动浏览 · 点文字或表情可编辑':'好照片，值得一张相纸';
  photoFrames=[];emptyPhotoFrames=[];printPreview=null;
  if(has){let output;collectingPhotoFrames=true;try{output=compose(true,'editor');printPreview=output;}finally{collectingPhotoFrames=false;}if(!window.CropEditor){const canvas=$('preview');canvas.width=output.width;canvas.height=output.height;canvas.getContext('2d').drawImage(output,0,0);}}
- const photoMarkup=state.photos.map((p,i)=>`<div class="photo-thumb"><button class="photo-item ${i===state.active?'selected':''}" data-photo="${i}" aria-label="选择第 ${i+1} 张照片"><img src="${esc(p.src)}" alt=""></button><button class="remove-photo" data-remove-photo="${i}" aria-label="删除第 ${i+1} 张照片">${icon('close')}</button></div>`).join('')+(state.photos.length<photoBatchLimit()?`<button class="add-photo" id="addMore" aria-label="添加照片，长按拍照" title="点击选图，长按或 Shift+Enter 拍照">${icon('plus')}</button>`:'');
+ const photoMarkup=state.photos.map((p,i)=>`<div class="photo-thumb"><button class="photo-item ${i===state.active?'selected':''}" data-photo="${i}" aria-label="选择第 ${i+1} 张照片">${failedDraftPhotos.has(p)&&!images.has(p.src)?'<span class="retry-photo">点按重试</span>':`<img src="${esc(p.src)}" alt="">`}</button><button class="remove-photo" data-remove-photo="${i}" aria-label="删除第 ${i+1} 张照片">${icon('close')}</button></div>`).join('')+(state.photos.length<photoBatchLimit()?`<button class="add-photo" id="addMore" aria-label="添加照片，长按拍照" title="点击选图，长按或 Shift+Enter 拍照">${icon('plus')}</button>`:'');
  if($('photos').innerHTML!==photoMarkup)$('photos').innerHTML=photoMarkup;
  $('layoutSummary').textContent=window.BoothTemplates?.current()?`${BoothTemplates.current().names.zh} · 每页 ${BoothTemplates.capacity()} 张照片`:state.mode==='label'?(LabelBatch.enabled()?LabelBatch.summary():NameLabels.count()+' 枚姓名贴'):state.mode==='card'?'卡片':state.mode==='calendar'?state.month:state.mode==='id'?state.idSize.replace('x',' × ')+' mm':state.fit==='bottom'?'底部留白 '+(state.border*25.4/300).toFixed(1)+' mm':['photo','template'].includes(state.mode)&&!active()?.templateId&&['cover','contain'].includes(active()?.fit||state.fit)?((active()?.fit||state.fit)==='cover'?'铺满相纸':'完整保留'):state.border?'白边 '+(state.border*25.4/300).toFixed(1)+' mm':state.fit==='cover'?'铺满相纸':'完整保留';
  $('filterSummary').textContent=['label','card'].includes(state.mode)?'固定配色':filter()[1];$('filterBtn').disabled=!editable||['label','card'].includes(state.mode)||(state.mode==='calendar'&&(state.calendarLayout==='plain'||state.media===5014));$('textBtn').disabled=!editable;$('templateBtn').disabled=!['photo','template','collage'].includes(state.mode);$('addTextQuick').disabled=!has;$('addEmojiQuick').disabled=!has;$('textSummary').textContent=['label','card'].includes(state.mode)?'姓名与小字':'自由排版';
  if(window.CropEditor)CropEditor.render();if(window.LayerEditor)LayerEditor.refresh();window.EffectBrowser?.refresh();
- updateStatus();if(sheetKind==='layout')paintLayoutFitChoices();window.TypeNavigation?.refresh();window.PhotoFlow?.refresh();window.EditorChrome?.refresh();window.DesktopEditor?.refresh();
+ updateStatus();if(sheetKind==='layout')paintLayoutFitChoices();window.TypeNavigation?.refresh();window.PhotoFlow?.refresh();window.EditorChrome?.refresh();window.PaperControls?.refresh();window.PlayCards?.refresh();window.DesktopEditor?.refresh();
 }
 const jobNotifications=new Map();
 function notifyJobCompletion(job={}){
@@ -262,26 +288,36 @@ function notifyJobCompletion(job={}){
  const progressing=['queued','prepared','creating','uploading','printing','held','uncertain','blocked'];
  const finalPage=native.simulation||!(job.batchCount>1)||job.batchIndex===job.batchCount;
  if(done&&previous&&!previous.done&&progressing.includes(previous.phase)&&finalPage&&!job.batchStopped)
-  toast(native.simulation?'模拟打印已完成，不会实际出纸。':'打印完成，去取你的照片吧。');
+  toast(native.simulation?'模拟打印完成':'打印完成');
 }
 function updateStatus(){
  const tray=detectedPaper();
  if(!tray){$('paperBtn').innerHTML='识别相纸'+icon('chevron');$('paperBtn').setAttribute('aria-label','识别相纸');$('paperInfo').textContent='相纸待识别';$('paperTag').textContent='待识别';}
  else{$('paperBtn').innerHTML=esc(PAPER[state.media][2])+icon('chevron');$('paperBtn').setAttribute('aria-label',PAPER[state.media][0]);}
- const send=$('confirmSend');if(send)send.disabled=!native.permission||native.busy||native.unresolved||!tray||!pendingPrint||pendingPrint.pages.some(p=>(p.media===5014?5012:p.media)!==tray);
+ const ribbonEmpty=!!tray&&native.device.ribbon===0;
+ const supply=$('confirmSupply');if(supply)supply.hidden=!ribbonEmpty;
+ const send=$('confirmSend');if(send)send.disabled=ribbonEmpty||!native.permission||native.busy||native.unresolved||!tray||!pendingPrint||pendingPrint.pages.some(p=>(p.media===5014?5012:p.media)!==tray);
 
- $('printBtn').disabled=!ready();
- $('dockTitle').textContent=ready()?'一张，刚刚好。':'准备好你的第一张';
- $('dockMeta').textContent=`${PAPER[state.media][0]} · ${LabelBatch.enabled()?LabelBatch.pages()+' 张姓名贴':state.mode==='collage'?Math.min(6,state.photos.length)+' 张拼成 1 张':state.media===5014?'上下两幅 · 1 张':'单张打印'}`;
- const connect=$('connectBeforePrint');if(connect){connect.hidden=!!tray&&!!native.permission;connect.disabled=!!(detectionPending||native.busy);connect.innerHTML=icon('printer')+' '+(detectionPending||native.busy?'正在处理…':'检测打印机');}
- const d=native.device||{},fresh=d.connected&&(Date.now()-d.checkedAt<60000);
- $('deviceText').textContent=native.busy?(native.unresolved?native.message:'正在读取打印机状态'):fresh?`蓝牙可用${d.error?`<p class="hint">${esc(d.error)}</p>`:''}${d.alert&&d.alert!=='::0'?' · '+window.PrinterErrors.summary(d.alert):d.state==='30'?' · 待机':' · 按需连接'}`:'点击检测打印机';
- const j=displayJob();window.PrintProcess?.update({...j,message:printMessage(j)});if(sheetKind==='job'&&$('liveJobMessage'))$('liveJobMessage').textContent=printMessage(j)||'暂无任务';$('jobBanner').hidden=!j.token||['done','cancelled'].includes(j.phase)||(!native.unresolved&&['rejected','aborted'].includes(j.phase)&&failureAcknowledged(j));
- if(j.token){$('jobLabel').textContent=printMessage(j).split('。')[0]||native.message;const indeterminate=j.progress<0&&!['done','cancelled','aborted','rejected','held','uncertain','blocked'].includes(j.phase);$('jobProgress').classList.toggle('indeterminate',indeterminate);$('jobProgress').style.width=indeterminate?'35%':Math.max(0,j.progress||0)+'%';$('jobAction').textContent=native.unresolved?'检查任务':'详情';}
+ const noCompleteWork=window.PhotoWorks?.enabled()&&!PhotoWorks.printableIndices().length;
+ const missing=noCompleteWork&&state.photos.length?Math.min(...PhotoWorks.candidateIndices().map(i=>PhotoWorks.missing(i))):0;
+ $('printBtn').disabled=preparingPrintPreview||!ready()||!!noCompleteWork;
+ $('printBtnLabel').textContent=preparingPrintPreview?'正在生成预览':missing?`还缺 ${missing} 张`:'预览打印';
+ $('dockTitle').textContent=ready()?'打印预览':'添加照片';
+ $('dockMeta').textContent=`${PAPER[state.media][0]} · ${window.PlayCards?.active()&&state.playCardKind==='deck'?PlayCards.plan().pages.length+' 张相纸':LabelBatch.enabled()?LabelBatch.pages()+' 张姓名贴':state.mode==='collage'?Math.min(6,state.photos.length)+' 张拼成 1 张':state.media===5014?'上下两幅 · 1 张':'单张打印'}`;
+ const connect=$('connectBeforePrint');if(connect){connect.hidden=!!tray&&!!native.permission&&!ribbonEmpty;connect.disabled=!!(detectionPending||native.busy);connect.setAttribute('aria-busy',String(connect.disabled));connect.innerHTML=icon('printer')+' '+(connect.disabled?(native.unresolved?'打印任务进行中':'正在检测打印机…'):'检测打印机');}
+ if(connect&&sheetKind==='confirm'&&!document.hidden&&!tray&&native.permission&&!native.device?.released&&!native.busy&&!native.unresolved&&!detectionPending&&pendingPrint&&!pendingPrint.detectionAttempted){
+  pendingPrint.detectionAttempted=true;
+  void detectPrinter(connect);
+ }
+ const d=native.device||{},fresh=deviceStatusFresh(d);
+ $('deviceText').textContent=native.busy?(native.unresolved?native.message:'正在读取打印机状态'):fresh?`蓝牙可用${d.error?' · '+d.error:''}${d.alert&&d.alert!=='::0'?' · '+window.PrinterErrors.summary(d.alert):d.state==='30'?' · 待机':' · 按需连接'}`:'点击检测打印机';
+ const j=displayJob();window.PrintProcess?.update({...j,message:printMessage(j)});if(sheetKind==='job')refreshJobSheet(j);
+ window.PrintStatus?.update(j);
  for(const item of native.history||[])if(item.token!==native.job?.token&&jobNotifications.has(item.token)&&['done','cancelled','aborted','rejected'].includes(item.phase))notifyJobCompletion(item);
  notifyJobCompletion(native.job);showPrintFailure();
 }
-function detectedPaper(){const d=native.device||{};return d.connected&&Date.now()-d.checkedAt<150000&&[5009,5012].includes(+d.media)?+d.media:0;}
+function deviceStatusFresh(d){const age=Date.now()-d.checkedAt;return !!d.connected&&age>=0&&age<150000;}
+function detectedPaper(){const d=native.device||{};return deviceStatusFresh(d)&&[5009,5012].includes(+d.media)?+d.media:0;}
 function syncPaper(){
  const tray=detectedPaper(),media=tray===5009?5009:tray===5012?(state.sixLayout===5014?5014:5012):state.media;
  if(media!==state.media){window.EffectBrowser?.exit(false);state.media=media;if(media===5014&&state.mode==='collage'&&!window.PhotoFlow?.enabled()&&state.collageLayout!=='strip')state.mode='photo';if(pendingPrint){closeSheet();toast('相纸已变化，请重新预览');}schedule();if(sheetKind==='layout')openLayout();else if(sheetKind==='templates')window.TemplateStudio?.open();else if(sheetKind==='filters'&&(['label','card'].includes(state.mode)||state.mode==='calendar'&&(state.calendarLayout==='plain'||state.media===5014)))closeSheet();}if(tray&&(window.PhotoWorks?.enabled()?PhotoWorks.hasPendingFaceCrop():state.photos.some(p=>p.facePending))){applyPendingFaceCrop();schedule();}
@@ -329,12 +365,11 @@ async function paintLayoutFitChoices(){
 function openLayout(){
  const combo=window.BoothTemplates?.current(),single=['photo','template'].includes(state.mode)?TEMPLATE_CATALOG.find(t=>t.id===(active()?active().templateId:state.templateId)):null,fixed=combo||single;
  const border=state.mode==='collage'&&state.collageLayout==='strip'?(state.stripBorder??state.photos[0]?.border??0):state.border;
- let html='';if(fixed)html+=`<p class="hint" id="fixedTemplateHint">当前模板：${esc(fixed.names.zh)}。照片窗口${combo?'、白边和间距':''}由模板固定，可在照片上拖动和缩放调整取景。</p>`;html+=fixed||!(['photo','template','collage','polaroid'].includes(state.mode)||state.mode==='calendar'&&state.calendarLayout!=='plain'&&state.media!==5014)?'':`<div class="field"><label>照片如何放进相纸</label>${['photo','template'].includes(state.mode)?layoutFitChoices():segments('fit',[['cover','铺满相纸'],['contain','完整保留']])}</div>`;
- if(state.media===5012||window.PhotoWorks?.split())html+=paperDirectionControls();
- if(!fixed&&(state.mode==='collage'||state.mode==='photo'&&state.fit==='bottom'))html+=`<div class="field"><label>${state.fit==='bottom'?'底部留白':'白边'} <span id="borderValue">${(border*25.4/300).toFixed(1)} mm</span></label><input type="range" id="borderInput" min="0" max="200" step="1" value="${border}"></div>`;
- if(state.mode==='collage'&&!fixed)html+=`<div class="field"><label>照片间距 <span id="gapValue">${(state.gap*25.4/300).toFixed(1)} mm</span></label><input id="gapInput" type="range" min="0" max="80" step="4" value="${state.gap}"></div><p class="hint">最多 6 张照片拼成一张相纸。点击下方缩略图，可单独调整每张照片的位置。</p>`;
+ let html='';
+ if((state.media===5012||window.PhotoWorks?.split())&&!document.body.classList.contains('desktop-editor'))html+=paperDirectionControls();
+ if(state.mode==='collage'&&!fixed)html+=`<div class="field"><label>白边 <span id="borderValue">${(border*25.4/300).toFixed(1)} mm</span></label><input type="range" id="borderInput" min="0" max="200" step="1" value="${border}"></div><div class="field"><label>照片间距 <span id="gapValue">${(state.gap*25.4/300).toFixed(1)} mm</span></label><input id="gapInput" type="range" min="0" max="80" step="4" value="${state.gap}"></div>`;
  if(state.mode==='calendar')html+=`<div class="field"><label>选择月份</label><input id="monthInput" type="month" value="${esc(state.month)}"></div>`;
- if(state.mode==='id')html+=`<div class="field"><label>证件照尺寸</label>${segments('idSize',[['25x35','一寸 · 25×35'],['35x45','35×45'],['35x49','二寸 · 35×49'],['33x48','大一寸 · 33×48'],['51x51','美签 · 51×51'],['45x45','日签 · 45×45']])}</div><p class="hint">按 300 dpi 实际尺寸排版。换底仅在本机处理。建议使用人物清晰、背景简单的正面照片。</p>`;
+ if(state.mode==='id')html+=`<div class="field"><label>证件照尺寸</label>${segments('idSize',[['25x35','一寸 · 25×35'],['35x45','35×45'],['35x49','二寸 · 35×49'],['33x48','大一寸 · 33×48'],['51x51','美签 · 51×51'],['45x45','日签 · 45×45']])}</div><p class="hint">换底时，选用背景简单的正面照。</p>`;
  if(state.mode==='label')html+=`<p class="hint">当前相纸共 ${NameLabels.count()} 枚。内容可在“内容”中修改。</p>`;
  html+='<button class="full-button" data-close>完成调整</button>';
  openSheet('layout','排版',html);paintLayoutFitChoices();
@@ -349,8 +384,19 @@ async function openFilters(){
 
 function openLegacyText(){if(state.mode==='label'){LabelBatch.open();return;}let html=['label','card'].includes(state.mode)?`<div class="field"><label>姓名或主标题</label><input id="labelInput" type="text" maxlength="30" value="${esc(state.mode==='label'?state.labelTitle:state.cardTitle)}" placeholder="写下名字"></div><div class="field"><label>第二行小字</label><input id="subtitleInput" type="text" maxlength="50" value="${esc(state.mode==='label'?state.labelSubtitle:state.cardSubtitle)}"></div>`:`<div class="field"><label>想留在照片上的话 <span>最多 40 字</span></label><input id="captionInput" type="text" maxlength="40" value="${esc(active()?.caption??state.caption)}" placeholder="比如：和你在一起的每一天"></div><p class="hint">${['calendar','id'].includes(state.mode)?'月历和证件照采用固定版式，不叠加文字。':'文字会显示在照片底部，留空即可隐藏。'}</p>`;
  openSheet('text','文字',html+'<button class="full-button" data-close>完成</button>');}
+function setPaperLayout(media){
+ if(detectedPaper()!==5012||![5012,5014].includes(media))return false;
+ window.EffectBrowser?.exit(false);window.CropEditor?.resetGesture();window.CropEditor?.unlockDisplay();
+ if(state.media===media)return true;
+ const direction=window.PhotoWorks?.split()?state.splitLayout:(state.orientation==='auto'?(logicalSize()[0]>logicalSize()[1]?'landscape':'portrait'):state.orientation||'portrait');
+ state.sixLayout=state.media=media;
+ if(window.PhotoWorks?.enabled())PhotoWorks.initialize();
+ if(media===5014)state.splitLayout=direction;else{state.orientation=direction;window.PhotoWorks?.saveCurrent();}
+ if(media===5014&&state.mode==='collage'&&!window.PhotoFlow?.enabled()&&state.collageLayout!=='strip'){state.mode='photo';toast('拼接纸会将前两张照片分别排在上下两幅');}
+ schedule();return true;
+}
 function paperOptions(){const tray=detectedPaper();return tray===5012?[5012,5014].map(key=>`<button class="paper-option ${state.media===key?'active':''}" data-paper="${key}"><span class="paper-shape ${key===5014?'split':''}"></span><span><strong>${key===5012?'整张 6 寸':'两张 4 寸拼接'}</strong></span><span class="check">${state.media===key?icon('check'):''}</span></button>`).join(''):`<p class="hint">${tray===5009?'已检测到 3 寸方形背胶纸':'尚未识别相纸，请到“打印机与连接”检测纸盒'}</p>`;}
-function openPaper(){paperSheetSignature=deviceSignature();openSheet('paper','相纸与方向',paperOptions()+(window.PhotoFlow?.enabled()&&(state.media===5012||PhotoWorks.split())?paperDirectionControls():'')+(detectedPaper()===5012?'<button class="full-button secondary-button" id="airprintLayout">AirPrint 排版：'+(native.airprintSplice?'两张四寸拼接':'整张六寸')+'</button><p class="hint">仅影响其他设备通过 AirPrint 发送的打印任务。</p>':''));}
+function openPaper(){paperSheetSignature=deviceSignature();openSheet('paper','相纸与方向',paperOptions()+(window.PhotoFlow?.enabled()&&!document.body.classList.contains('desktop-editor')&&(state.media===5012||PhotoWorks.split())?paperDirectionControls():'')+(detectedPaper()===5012?'<button class="full-button secondary-button" id="airprintLayout">AirPrint 排版：'+(native.airprintSplice?'两张四寸拼接':'整张六寸')+'</button><p class="hint">仅影响其他设备通过 AirPrint 发送的打印任务。</p>':''));}
 let deviceSheetSignature='',paperSheetSignature='',detectionPending=false;
 function printerDetectionButton(id='connectNow'){const busy=detectionPending||native.busy;return `<button class="full-button" id="${id}" ${busy?'disabled':''} aria-busy="${!!busy}">${icon('printer')} ${busy?'正在处理…':'检测打印机'}</button>`;}
 async function detectPrinter(button){
@@ -360,12 +406,14 @@ async function detectPrinter(button){
  catch(e){toast(e.message||'检测未完成，请重试');}
  finally{detectionPending=false;poll();}
 }
-function deviceSignature(){const d=native.device||{};return JSON.stringify([d.connected,detectedPaper(),d.released,d.ribbon,d.alert,native.busy,native.unresolved,detectionPending,native.airprintSplice,state.media]);}
+function deviceSignature(){const d=native.device||{};return JSON.stringify([d.connected,deviceStatusFresh(d),detectedPaper(),d.released,d.ribbon,d.alert,d.error,native.busy,native.unresolved,detectionPending,native.airprintSplice,state.media]);}
 function refreshDeviceSheet(){const signature=deviceSignature();if(sheetKind==='device'&&deviceSheetSignature!==signature)openDevice();else if(sheetKind==='paper'&&paperSheetSignature!==signature)openPaper();}
 async function deviceAction(button,method,...args){button.disabled=true;try{await bridge(method,...args);}catch(e){toast(e.message||'操作未完成');}poll();if(sheetKind==='device')openDevice();else if(sheetKind==='paper')openPaper();}
-function openDevice(){deviceSheetSignature=deviceSignature();const d=native.device||{};openSheet('device','打印机与连接',`<div class="info-row"><span>设备</span><strong>米家桌面照片机 2</strong></div><div class="info-row"><span>连接</span><strong>${native.busy?'正在处理，请稍候':d.released?'本机访问已暂停':d.connected?'蓝牙可用 · 按需连接':'尚未读取状态'}</strong></div><div class="info-row"><span>检测到的相纸</span><strong>${detectedPaper()?PAPER[detectedPaper()][0]:'待识别'}</strong></div><div class="info-row"><span>色带余量</span><strong>${d.ribbon>=0?d.ribbon+' 张':'等待设备提供有效读数'}</strong></div>${d.error?`<p class="hint">${esc(d.error)}</p>`:''}${d.alert&&d.alert!=='::0'?`<p class="hint">设备告警：${esc(window.PrinterErrors.describe(d.alert))}</p>`:''}${printerDetectionButton()}${!native.device?.released?'<button class="full-button secondary-button" id="releaseBluetooth">暂停本机蓝牙访问</button>':''}<button class="full-button secondary-button" id="systemBluetooth">打开系统蓝牙设置</button><p class="hint">请保持打印机开机，并在系统蓝牙中完成配对。</p>`);}
+function openDevice(){deviceSheetSignature=deviceSignature();const d=native.device||{};openSheet('device','打印机与连接',`<div class="info-row"><span>设备</span><strong>米家桌面照片机 2</strong></div><div class="info-row"><span>连接</span><strong>${native.busy?'正在处理，请稍候':d.released?'本机访问已暂停':deviceStatusFresh(d)?'蓝牙可用':d.connected?'状态已过期，请检测打印机':'尚未读取状态'}</strong></div><div class="info-row"><span>检测到的相纸</span><strong>${detectedPaper()?PAPER[detectedPaper()][0]:'待识别'}</strong></div><div class="info-row"><span>色带余量</span><strong>${deviceStatusFresh(d)&&Number.isInteger(d.ribbon)&&d.ribbon>=0?d.ribbon+' 张':'暂未读取'}</strong></div>${d.error?`<p class="hint">${esc(d.error)}</p>`:''}${d.alert&&d.alert!=='::0'?`<p class="hint">设备告警：${esc(window.PrinterErrors.describe(d.alert))}</p>`:''}${printerDetectionButton()}${!native.device?.released?'<button class="full-button secondary-button" id="releaseBluetooth">暂停本机蓝牙访问</button>':''}<button class="full-button secondary-button" id="systemBluetooth">打开系统蓝牙设置</button><p class="hint">请保持打印机开机，并在系统蓝牙中完成配对。</p>`);}
 function printMessage(job={}){
  const message=window.PrinterErrors.rewrite(job.message||'');
+ if(job.phase==='printing'&&/(照片已发送|等待打印机确认|请勿抽拉相纸)/.test(message))return '打印中';
+ if(job.phase==='done'&&message.includes('留住这一刻'))return '打印完成';
  const guidance={
   'AirPrint 相纸设置与实际纸盒不一致':'发送设备选择的纸张尺寸与打印机相纸不同，本次未打印。请在“打印机与连接”中点击“检测打印机”，再在发送设备重新选择打印机并核对纸张尺寸。',
   '纸盒与选择的相纸不一致，请核对后重试':'相纸已变化，当前照片未打印。请重新检测相纸，再预览并提交打印。',
@@ -403,30 +451,61 @@ function showPrintFailure(extra){
   dialog.querySelector('#failureAcknowledge').onclick=acknowledge;dialog.querySelector('#failureHistory').onclick=()=>{acknowledge();openHistory();};dialog.addEventListener('cancel',e=>{e.preventDefault();acknowledge();});dialog.showModal();break;
  }
 }
-async function historyPreview(job){
+async function printPhotoCanvas(job,fullSize=false){
  const src='/private/'+job.file,image=new Image();image.src=src;await image.decode();
  const landscape=job.orientation==='landscape',canvas=document.createElement('canvas');
  canvas.width=landscape?450:job.media===5009?360:300;canvas.height=landscape?300:job.media===5009?360:450;
+ if(fullSize){
+  const rotate=landscape&&job.media!==5009,scale=Math.min(1,Math.max(innerWidth,innerHeight)*devicePixelRatio/Math.max(image.naturalWidth,image.naturalHeight));
+  canvas.width=Math.max(1,Math.round((rotate?image.naturalHeight:image.naturalWidth)*scale));
+  canvas.height=Math.max(1,Math.round((rotate?image.naturalWidth:image.naturalHeight)*scale));
+ }
  const ctx=canvas.getContext('2d');
  if(job.media===5009){ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI);ctx.drawImage(image,0,0,canvas.width,canvas.height);}
  else if(landscape){ctx.translate(0,canvas.height);ctx.rotate(-Math.PI/2);ctx.drawImage(image,0,0,canvas.height,canvas.width);}
  else ctx.drawImage(image,0,0,canvas.width,canvas.height);
- return canvas.toDataURL('image/jpeg',.85);
+ return canvas;
 }
+async function historyPreview(job){return (await printPhotoCanvas(job)).toDataURL('image/jpeg',.85);}
 function fillHistoryPreviews(list){list.forEach(async(job,i)=>{const el=$('sheetBody').querySelector('[data-history-image="'+i+'"]');try{if(!job.file)return;const src=await historyPreview(job);if(el&&el.isConnected)el.src=src;}catch(e){}});}
-function openHistory(){const list=native.history||[];openSheet('history','打印记录',list.length?`<div class="history-grid">${list.map((j,i)=>`<button class="history-card" data-history="${i}">${j.file?`<img data-history-image="${i}" src="/private/${esc(j.file)}" alt="历史作品">`:`<span class="history-placeholder">${icon('printer')}</span>`}<strong>${esc(j.title||'照片')}</strong><small>${new Date(j.createdAt).toLocaleDateString('zh-CN')} · ${j.phase==='done'?'已完成':j.phase==='cancelled'?'已取消':['uncertain','blocked','held'].includes(j.phase)?'待检查':'未打印完成'}</small></button>`).join('')}</div>`:'<div class="blank-state">这里会收好每一次打印。<br>先做一张喜欢的作品吧。</div>');fillHistoryPreviews(list);if(native.canManageQueue&&window.BrowserTransport){$('sheetBody').insertAdjacentHTML('afterbegin','<button class="menu-row" id="hostQueue">'+icon('printer')+'<span>本机打印队列</span>'+icon('chevron')+'</button>');$('hostQueue').onclick=()=>BrowserTransport.openQueue();}}
+function openHistory(){const list=native.history||[];openSheet('history','打印记录',list.length?`<div class="history-grid">${list.map((j,i)=>`<button class="history-card" data-history="${i}">${j.file?`<img data-history-image="${i}" src="/private/${esc(j.file)}" alt="历史作品">`:`<span class="history-placeholder">${icon('printer')}</span>`}<strong>${esc(j.title||'照片')}</strong><small>${new Date(j.createdAt).toLocaleDateString('zh-CN')} · ${j.phase==='done'?'已完成':j.phase==='cancelled'?'已取消':['uncertain','blocked','held'].includes(j.phase)?'待检查':'未打印完成'}</small></button>`).join('')}</div>`:'<div class="blank-state">暂无打印记录</div>');fillHistoryPreviews(list);if(native.canManageQueue&&window.BrowserTransport){$('sheetBody').insertAdjacentHTML('afterbegin','<button class="menu-row" id="hostQueue">'+icon('printer')+'<span>本机打印队列</span>'+icon('chevron')+'</button>');$('hostQueue').onclick=()=>BrowserTransport.openQueue();}}
 const reprintRequests=new Map(),reprintInFlight=new Set();
 async function reprintOriginal(job){
  if(!job.canReprint||job.phase!=='done'||reprintInFlight.has(job.token))return;
  const pages=job.reprintPages||[{copies:job.copies||1}],count=pages.reduce((n,p)=>n+p.copies,0);
- if(!confirm(`按原参数重新打印 ${pages.length} 页，共 ${count} 张相纸？将保留原照片、覆膜、锐度和各页份数。`))return;
+ if(!confirm(`按原参数重新打印 ${pages.length} 页，共 ${count} 张相纸？`))return;
  const key='studio-reprint-'+job.token;let requestId=reprintRequests.get(job.token);try{requestId=requestId||sessionStorage.getItem(key);}catch(e){}
  if(!requestId){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);requestId=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');try{sessionStorage.setItem(key,requestId);}catch(e){}}
  reprintRequests.set(job.token,requestId);reprintInFlight.add(job.token);
  try{const result=JSON.parse(await bridge('reprint',JSON.stringify({token:job.token,requestId,confirmed:true}))||'{}');if(!result.ok)throw Error(result.error||'重印请求未确认，请检查任务');reprintRequests.delete(job.token);try{sessionStorage.removeItem(key);}catch(e){}poll();openJob();}catch(e){toast(e.message);}finally{reprintInFlight.delete(job.token);}
 }
-function openJob(){const j=displayJob();if(j.phase==='queued'){openSheet('job','等待打印',`<p id="liveJobMessage" class="hint">${esc(printMessage(j))}</p><button class="full-button danger-button" id="cancelJob">取消等待中的任务</button>`);return;}openSheet('job','打印进度',`<p id="liveJobMessage" style="line-height:1.9">${esc(printMessage(j)||'暂无任务')}</p><div class="info-row"><span>作品</span><strong>${esc(j.title||'照片')}</strong></div><div class="info-row"><span>任务编号</span><strong>${j.jobId||'尚未获得'}</strong></div><div class="info-row"><span>打印数量</span><strong>${j.batchCount||1} 个作品 · 每个 ${j.copies||1} 份</strong></div>${native.unresolved?`<button class="full-button" id="reconcileJob" ${native.busy?'disabled':''}>重新读取任务状态</button>${['uncertain','blocked','held'].includes(j.phase)?'<button class="full-button secondary-button" id="resolveUnknown">已检查打印机，结束本次记录</button>':''}<button class="full-button danger-button" id="cancelJob">${j.phase==='prepared'?'取消尚未提交的任务':'请求取消任务'}</button><p class="hint">中断后只检查原任务，不会自动重复提交照片。</p>`:'<button class="full-button" data-close>完成</button>'}`);}
+function refreshJobSheet(job){
+ const queued=job.phase==='queued',batch=job.batchCount||1,copies=job.copies||1;
+ const title=[queued?'等待打印':'打印进度'];
+ if(batch>1)title.push('第 '+(job.batchIndex||1)+'/'+batch+' 页');
+ if(copies>1){
+  const copy=job.telemetry?.sheetNumber||job.telemetry?.device?.['printing-page-number'];
+  if(copy>0)title.push('第 '+Math.min(copy,copies)+'/'+copies+' 份');
+ }
+ $('sheetTitle').textContent=title.join(' · ');
+ $('liveJobMessage').textContent=printMessage(job)||'暂无任务';
+ const recovery=native.unresolved&&['uncertain','blocked','held'].includes(job.phase);
+ $('reconcileJob').hidden=!recovery||!job.jobId;
+ $('reconcileJob').disabled=!!native.busy;
+ $('resolveUnknown').hidden=!recovery;
+ $('resolveUnknown').disabled=!!native.busy;
+ $('cancelJob').hidden=!(queued||native.unresolved)||['done','cancelled','rejected','aborted'].includes(job.phase);
+ $('cancelJob').textContent=queued?'取消排队':'取消打印';
+}
+function openJob(){
+ openSheet('job','打印进度',`<p id="liveJobMessage" class="hint"></p>
+  <button id="reconcileJob" class="full-button" hidden>查询打印结果</button>
+  <button id="resolveUnknown" class="full-button secondary-button" hidden>已检查打印机，结束本次记录</button>
+  <button id="cancelJob" class="full-button danger-button" hidden>取消打印</button>`);
+ refreshJobSheet(displayJob());
+}
 async function preparePrintPages(workIndices){
+ if(window.PlayCards?.active())return PlayCards.preparePages();
  if(!ready())throw Error('请先添加照片，并等待照片加载完成');
  if(!window.PhotoWorks?.enabled()){if(window.PhotoFlow?.enabled())PhotoFlow.validate();else window.BoothTemplates?.validate();}
  if(LabelBatch.enabled()){LabelBatch.validate();const pages=[];for(let i=0;i<LabelBatch.pages();i++)pages.push(...await prepareSinglePrintPages(i));return pages;}
@@ -450,14 +529,16 @@ async function prepareSinglePrintPages(labelPage=0,workIndices){
 async function confirmPrint(workIndices){
  if(window.LayerEditor)await LayerEditor.ready;
  const works=!!window.PhotoWorks?.enabled(),selected=works?PhotoWorks.selectPrintIndices(workIndices):null;
- if(works&&!selected.length){PhotoWorks.openBatch();return;}if(!works&&window.PhotoFlow?.enabled()&&PhotoFlow.missing()){PhotoFlow.openMissing();return;}if(!ready())return;
- $('printBtn').disabled=true;
- try{const pages=await preparePrintPages(selected||workIndices);if(!pages.length)return;const payload=JSON.stringify({requestId:'0'.repeat(80),pages:pages.map(({preview,...page})=>page)});if(new TextEncoder().encode(payload).length>18000000)throw Error('本批打印数据超过 18 MB，请减少照片后分批打印；可先保存作品以保留全部照片');
+ if(works&&!selected.length)return;if(!works&&window.PhotoFlow?.enabled()&&PhotoFlow.missing()){PhotoFlow.openMissing();return;}if(!ready())return;
+ if(preparingPrintPreview)return;preparingPrintPreview=true;updateStatus();
+ try{const pages=await preparePrintPages(selected||workIndices);if(!pages.length)return;const encoder=new TextEncoder();
+  const payloadBytes=pages.reduce((n,{preview,...page})=>n+encoder.encode(JSON.stringify(page)).length+1,120);
+  if(payloadBytes>42000000)throw Error('本批打印数据超过 42 MB，请减少照片后分批打印；可先保存作品以保留全部照片');
   pendingPrint={pages,workIndices:selected};
   const omitted=works?PhotoWorks.candidateIndices().filter(i=>PhotoWorks.missing(i)):[];
-  openSheet('confirm','打印预览',`${works?`<div class="print-selection"><strong>本次选择 ${selected.length} 个作品${PhotoWorks.split()?` · 拼成 ${pages.length} 张相纸`:""}</strong>${PhotoWorks.candidateIndices().length<state.photos.length?'<p class="hint">已选模板的作品参与打印；无模板照片仅作为素材，不单独打印。</p>':''}${state.photos.length>1?'<button class="full-button secondary-button" id="choosePrintWorks">选择本次打印作品</button>':''}${omitted.length?`<p class="hint">作品 ${omitted.map(i=>i+1).join('、')} 照片不足，未加入本次打印。可返回补齐照片。</p>`:''}</div>`:''}<div class="print-pages">${pages.map((p,i)=>`<figure><div class="confirmation-preview"><img src="${p.preview}" alt="第 ${i+1} 张最终打印效果"></div><figcaption>${works?PhotoWorks.split()?`${PhotoWorks.splitHorizontal()?'左':'上'}幅：照片 ${selected[i*2]+1} · ${PhotoWorks.splitHorizontal()?'右':'下'}幅：${selected[i*2+1]===undefined?"留空":"照片 "+(selected[i*2+1]+1)}`:`作品 ${selected[i]+1}`:`第 ${i+1} / ${pages.length} 页`} · ${p.orientation==='square'?'方形':p.orientation==='landscape'?'横版':'竖版'} · ${p.copies} 份${p.ocMask?' · 含覆膜隐藏内容':''}</figcaption></figure>`).join('')}</div><div class="confirm-summary"><strong>${PAPER[state.media][0]} · 共 ${pages.reduce((n,p)=>n+p.copies,0)} 张相纸</strong><span>${filter()[1]}</span></div><p class="hint">${works&&PhotoWorks.split()&&selected.length%2?"末页剩余半幅留空，不重复打印。":""}${state.media===5014&&!window.PhotoFlow?.enabled()&&!['label','card','calendar','idcard'].includes(state.mode)&&!(state.mode==='collage'&&state.collageLayout==='strip')&&state.photos.length%2?'最后一张照片重复填满上下两格。':''}${state.media===5014&&state.mode!=='label'?'同页覆膜深浅使用第一张照片的设置。':''}${pages.length>1?'上下滑动查看全部打印页。':''}将依次打印以上全部内容；中断时停止后续照片，不会自动重复打印。</p>${printerDetectionButton('connectBeforePrint')}<button class="full-button" id="confirmSend">${icon('printer')} 确认打印 ${pages.reduce((n,p)=>n+p.copies,0)} 张</button>`);
+  openSheet('confirm','打印预览',`${works?`<div class="print-selection"><strong>本次选择 ${selected.length} 个作品${PhotoWorks.split()?` · 拼成 ${pages.length} 张相纸`:""}</strong>${PhotoWorks.candidateIndices().length<state.photos.length?'<p class="hint">已选模板的作品参与打印；无模板照片仅作为素材，不单独打印。</p>':''}${state.photos.length>1?'<button class="full-button secondary-button" id="choosePrintWorks">选择本次打印作品</button>':''}${omitted.length?`<p class="hint">作品 ${omitted.map(i=>i+1).join('、')} 照片不足，未加入本次打印。可返回补齐照片。</p>`:''}</div>`:''}<div class="print-pages">${pages.map((p,i)=>`<figure><div class="confirmation-preview"><img loading="${i<2?'eager':'lazy'}" src="${p.preview}" alt="第 ${i+1} 张最终打印效果"></div><figcaption>${works?PhotoWorks.split()?`${PhotoWorks.splitHorizontal()?'左':'上'}幅：照片 ${selected[i*2]+1} · ${PhotoWorks.splitHorizontal()?'右':'下'}幅：${selected[i*2+1]===undefined?"留空":"照片 "+(selected[i*2+1]+1)}`:`作品 ${selected[i]+1}`:`第 ${i+1} / ${pages.length} 页`}${state.mode==='card'&&state.playCardKind==='deck'?' · '+esc(p.title):''} · ${p.orientation==='square'?'方形':p.orientation==='landscape'?'横版':'竖版'} · ${p.copies} 份${p.ocMask?' · 含覆膜隐藏内容':''}</figcaption></figure>`).join('')}</div><div class="confirm-summary"><strong>${PAPER[state.media][0]} · 共 ${pages.reduce((n,p)=>n+p.copies,0)} 张相纸</strong><span>${filter()[1]}</span></div><p class="hint">${works&&PhotoWorks.split()&&selected.length%2?"末页剩余半幅留空。":""}${state.media===5014&&!window.PhotoFlow?.enabled()&&!['label','card','calendar','idcard'].includes(state.mode)&&!(state.mode==='collage'&&state.collageLayout==='strip')&&state.photos.length%2?'最后一张照片重复填满上下两格。':''}${state.media===5014&&state.mode!=='label'?'同页覆膜深浅使用第一张照片的设置。':''}</p><p class="hint" id="confirmSupply" role="status" hidden>色带余量为 0 张，请更换色带。</p>${printerDetectionButton('connectBeforePrint')}<button class="full-button" id="confirmSend">${icon('printer')} 确认打印 ${pages.reduce((n,p)=>n+p.copies,0)} 张</button>`);
   window.PaperPreview?.mount($('sheetBody'),pages);
- }catch(e){toast(e.message||'无法生成打印预览');}finally{updateStatus();}
+ }catch(e){toast(e.message||'无法生成打印预览');}finally{preparingPrintPreview=false;updateStatus();}
 }
 function paperOrientationKey(){return window.PhotoWorks?.split()?'splitLayout':'orientation';}
 function setPaperOrientation(value){if(!['auto','portrait','landscape'].includes(value))return;window.EffectBrowser?.exit(false);window.CropEditor?.resetGesture();window.CropEditor?.unlockDisplay();changeSetting(paperOrientationKey(),value);if(sheetKind==='templates')TemplateStudio.open();}
@@ -466,8 +547,19 @@ function paperDirectionControls(){const choices=window.PhotoWorks?.split()?[['po
 function changeSetting(key,value){if(key==='splitLayout'){if(['portrait','landscape'].includes(value)){window.CropEditor?.resetGesture();window.CropEditor?.unlockDisplay();applyPhotoSetting(key,value);}return;}const layout=['orientation','splitOrientation'].includes(key)&&window.PhotoWorks?.enabled();return window.EditHistory?EditHistory.run(()=>applyPhotoSetting(key,value),layout?'photo-layout':'edit',layout?PhotoWorks.historyOwner():undefined):applyPhotoSetting(key,value);}
 function applyPhotoSetting(key,value){if(key==='fit'&&['cover','contain'].includes(value)&&['photo','template'].includes(state.mode)){state.border=0;if(active()){active().border=0;if(value==='contain')Object.assign(active(),{zoom:1,x:0,y:0});}}if(key==='fit'&&value==='bottom'){const p=active();state.border=p?.border||78;if(p)Object.assign(p,{border:state.border,zoom:1,x:0,y:0,templateId:null});state.templateId=null;if(state.mode==='template')state.mode='photo';}if(['fit','border','orientation','splitOrientation'].includes(key)&&active())active().facePending=false;if(['filter','fit','border'].includes(key)&&active())active()[key]=value;state[key]=value;if(['orientation','splitOrientation'].includes(key))window.PhotoWorks?.saveCurrent();render();save();}
 $('modes').addEventListener('click',e=>{const b=e.target.closest('[data-mode]');if(!b)return;state.mode=b.dataset.mode;schedule();});
-$('photos').addEventListener('click',e=>{const remove=e.target.closest('[data-remove-photo]');if(remove){removePhoto(+remove.dataset.removePhoto);return;}const b=e.target.closest('[data-photo]');if(b){if(window.PhotoFlow?.enabled())PhotoFlow.choosePhoto(+b.dataset.photo);else selectPhoto(+b.dataset.photo);}else if(e.target.closest('#addMore'))bridge('pick',Math.max(0,photoBatchLimit()-state.photos.length));});
-function removePhoto(index){window.EffectBrowser?.exit(false);const photo=state.photos[index];if(!photo)return;window.PhotoWorks?.saveCurrent();if(window.PhotoWorks?.enabled()&&state.photos.length===1)state.emptyPhotoWork=JSON.parse(JSON.stringify(photo.work));const oldActive=window.PhotoWorks?.enabled()?PhotoWorks.owner():active(),slot=window.PhotoFlow?.removeIndex(index)??-1;state.photos.splice(index,1);state.active=Math.max(0,oldActive===photo?Math.min(index,state.photos.length-1):state.photos.indexOf(oldActive));if(window.PhotoWorks?.enabled())PhotoWorks.activate();selectPhoto(state.active);schedule();document.getElementById('photoUndo')?.remove();const bar=document.createElement('div');bar.id='photoUndo';bar.className='layer-undo';bar.innerHTML='已移除照片 <button>撤销</button>';document.body.append(bar);bar.querySelector('button').onclick=()=>{if(state.photos.length>=PHOTO_BATCH_LIMIT){toast('最多保留 12 张照片');return;}window.PhotoFlow?.restoreIndex(Math.min(index,state.photos.length),slot);window.PhotoWorks?.saveCurrent();state.photos.splice(Math.min(index,state.photos.length),0,photo);if(window.PhotoWorks?.enabled()){state.active=state.photos.indexOf(photo);PhotoWorks.activate();}selectPhoto(state.photos.indexOf(photo));bar.remove();};setTimeout(()=>bar.remove(),6000);}
+$('photos').addEventListener('click',e=>{const remove=e.target.closest('[data-remove-photo]');if(remove){removePhoto(+remove.dataset.removePhoto);return;}const b=e.target.closest('[data-photo]');if(b){const p=state.photos[+b.dataset.photo];
+ if(p&&failedDraftPhotos.has(p)&&!images.has(p.src)){loadPhoto(p).then(()=>{failedDraftPhotos.delete(p);schedule();}).catch(()=>toast('照片仍未载入，可再次点按重试'));return;}
+ if(window.PhotoFlow?.enabled())PhotoFlow.choosePhoto(+b.dataset.photo);else selectPhoto(+b.dataset.photo);}else if(e.target.closest('#addMore'))bridge('pick',Math.max(0,photoBatchLimit()-state.photos.length));});
+function removePhoto(index){
+ const photo=state.photos[index];if(!photo)return;
+ window.EffectBrowser?.exit(false);window.PhotoWorks?.saveCurrent();
+ const oldActive=window.PhotoWorks?.enabled()?PhotoWorks.owner():active();
+ state.photos.splice(index,1);
+ state.active=Math.max(0,oldActive===photo?Math.min(index,state.photos.length-1):state.photos.indexOf(oldActive));
+ if(!state.photos.length)window.PhotoWorks?.resetEmptyWork();
+ if(window.PhotoWorks?.enabled())PhotoWorks.activate();
+ selectPhoto(state.active);schedule();document.getElementById('photoUndo')?.remove();
+}
 $('menuBtn').onclick=()=>{openSheet('menu','更多',`<button class="menu-row" id="menuWorkType">${icon('layout')}<span>打印类型</span>${icon('chevron')}</button><button class="menu-row" id="menuDevice">${icon('printer')}<span>打印机与连接</span>${icon('chevron')}</button><button class="menu-row" id="menuHistory">${icon('history')}<span>打印记录</span>${icon('chevron')}</button>`);$('menuWorkType').onclick=openWorkType;$('menuDevice').onclick=openDevice;$('menuHistory').onclick=openHistory;};
 $('sheetBody').addEventListener('click',async e=>{
  const b=e.target.closest('button');if(!b)return;
@@ -475,7 +567,7 @@ $('sheetBody').addEventListener('click',async e=>{
  else if(b.hasAttribute('data-close'))closeSheet();
  else if(b.dataset.setting){if(b.dataset.setting==='collageLayout')state.collageTemplateId=null;changeSetting(b.dataset.setting,b.dataset.value);if(sheetKind==='paper')openPaper();else openLayout();}
  else if(b.dataset.filter){changeSetting('filter',b.dataset.filter);$('sheetBody').querySelectorAll('[data-filter]').forEach(button=>{const selected=button.dataset.filter===filter()[0];button.classList.toggle('active',selected);button.setAttribute('aria-pressed',String(selected));});if(window.EffectBrowser?.kind()==='filters'){closeSheet();EffectBrowser.refresh();}}
- else if(b.dataset.paper){if(detectedPaper()!==5012||![5012,5014].includes(+b.dataset.paper))return;state.sixLayout=state.media=+b.dataset.paper;if(state.media===5014&&state.mode==='collage'&&!window.PhotoFlow?.enabled()&&state.collageLayout!=='strip'){state.mode='photo';toast('拼接纸会将前两张照片分别排在上下两幅');}schedule();if(sheetKind==='device')openDevice();else openPaper();}
+ else if(b.dataset.paper){if(!setPaperLayout(+b.dataset.paper))return;if(sheetKind==='device')openDevice();else openPaper();}
  else if(b.dataset.history!==undefined){const j=native.history[+b.dataset.history];openSheet('historyDetail','打印记录',`${j.file?`<div class="confirmation-preview"><img data-history-image="0" src="/private/${esc(j.file)}" alt="打印记录"></div>`:''}<p class="hint">${esc(printMessage(j))} · ${PAPER[j.media]?.[0]||'相纸待识别'}${j.filesCleared?' · 打印文件已清理':''}</p>${j.file?`<button class="full-button" id="importHistory" data-src="/private/${esc(j.file)}" data-media="${j.media}" data-orientation="${j.orientation}">作为新照片继续创作</button>`:''}`);fillHistoryPreviews([j]);if(j.canReprint&&j.phase==='done'&&typeof window.Studio?.reprint==='function'){const pages=j.reprintPages||[{copies:j.copies||1}];$('sheetBody').insertAdjacentHTML('beforeend',`<p class="hint">${pages.length} 页 · ${pages.map((p,i)=>`第 ${i+1} 页 ${p.copies} 份`).join('，')}</p><button class="full-button secondary-button" id="reprintOriginal">按原参数重印</button>`);$('reprintOriginal').onclick=async event=>{event.target.disabled=true;try{await reprintOriginal(j);}finally{event.target.disabled=false;}};}}
  else if(b.id==='importHistory'){
   if(state.photos.length>=photoBatchLimit()){toast(`当前屏幕最多 ${photoBatchLimit()} 张照片，请先移除一张`);return;}
@@ -495,9 +587,9 @@ $('sheetBody').addEventListener('click',async e=>{
  else if(b.id==='connectNow'){await detectPrinter(b);}
  else if(b.id==='releaseBluetooth'){await deviceAction(b,'release');}else if(b.id==='airprintLayout'){await deviceAction(b,'airprintLayout',!native.airprintSplice);}else if(b.id==='systemBluetooth')bridge('bluetoothSettings');
  else if(b.id==='confirmSend'){
-  poll();if(native.busy||native.unresolved){toast('当前任务尚未结束，请先查看打印记录');return;}if(!native.permission||!pendingPrint||!detectedPaper()||pendingPrint.pages.some(p=>(p.media===5014?5012:p.media)!==detectedPaper())){toast('请先识别相纸，再重新预览');return;}b.disabled=true;const p=pendingPrint;let result;
+  poll();if(detectedPaper()&&native.device.ribbon===0){toast('色带余量为 0 张，请更换色带。');return;}if(native.busy||native.unresolved){toast('当前任务尚未结束，请先查看打印记录');return;}if(!native.permission||!pendingPrint||!detectedPaper()||pendingPrint.pages.some(p=>(p.media===5014?5012:p.media)!==detectedPaper())){toast('请先识别相纸，再重新预览');return;}b.disabled=true;const p=pendingPrint;let result;
   try{result=JSON.parse(await bridge('printBatch',JSON.stringify(p.pages.map(({preview,...page})=>page)))||'{}');}catch(err){result={error:'打印请求未确认，请检查任务'};}
-  if(result.ok){closeSheet();poll();toast(result.simulated?'模拟任务已接收，不会实际打印':window.BrowserTransport?'已加入打印队列':'正在连接打印机，准备传送照片');}else{b.disabled=false;poll();if(!failureDialog?.open)showPrintFailure({token:'submit-'+Date.now()+'-'+(result.error||''),phase:'rejected',message:result.error||'无法提交打印，请检查设备'});}
+  if(result.ok){closeSheet();poll();toast(result.simulated?'已加入模拟队列':window.BrowserTransport?'已加入打印队列':'正在连接打印机，准备传送照片');}else{b.disabled=false;poll();if(!failureDialog?.open)showPrintFailure({token:'submit-'+Date.now()+'-'+(result.error||''),phase:'rejected',message:result.error||'无法提交打印，请检查设备'});}
  }else if(b.id==='reconcileJob'){bridge('reconcile');closeSheet();}
  else if(b.id==='resolveUnknown'){bridge('resolveUnknown');closeSheet();}else if(b.id==='cancelJob'){if(native.job?.phase==='prepared')bridge('discardPrepared');else bridge('cancel');closeSheet();}
 });
@@ -512,13 +604,33 @@ $('sheetBody').addEventListener('input',e=>{
  if(key==='border')$('borderValue').textContent=(state.border*25.4/300).toFixed(1)+' mm';if(key==='gap')$('gapValue').textContent=(state.gap*25.4/300).toFixed(1)+' mm';schedule();
 });
 $('addFirst').onclick=()=>bridge('pick',Math.max(0,photoBatchLimit()-state.photos.length));$('sampleBtn').onclick=()=>addPhotos([{src:'/sample.svg',width:1200,height:800}]);
-$('historyBtn').onclick=openHistory;$('deviceBtn').onclick=openDevice;$('paperBtn').onclick=openPaper;$('layoutBtn').onclick=()=>openLayout();$('filterBtn').onclick=()=>window.EffectBrowser?EffectBrowser.toggle('filters'):openFilters();$('textBtn').onclick=()=>window.LayerEditor&&LayerEditor.openHome('layers');$('printBtn').onclick=()=>{window.EffectBrowser?.exit(false);confirmPrint();};$('jobAction').onclick=openJob;
+$('historyBtn').onclick=openHistory;$('deviceBtn').onclick=openDevice;$('paperBtn').onclick=openPaper;$('layoutBtn').onclick=()=>openLayout();$('filterBtn').onclick=()=>window.EffectBrowser?EffectBrowser.toggle('filters'):openFilters();$('textBtn').onclick=()=>window.LayerEditor&&LayerEditor.openHome('layers');$('printBtn').onclick=()=>{window.EffectBrowser?.exit(false);confirmPrint();};
 $('closeSheet').onclick=closeSheet;$('scrim').onclick=closeSheet;
-$('rotate').onclick=()=>{if(canAdjustPhoto()){window.CropEditor?.unlockDisplay();active().facePending=false;active().turn=((active().turn||0)+1)%4;active().x=active().y=0;schedule();}};
+$('rotate').onclick=()=>{if(canAdjustPhoto()){window.CropEditor?.unlockDisplay();active().facePending=false;active().turn=((active().turn||0)+3)%4;active().x=active().y=0;schedule();}};
 $('reset').onclick=()=>{if(canAdjustPhoto()){window.CropEditor?.unlockDisplay();active().facePending=false;Object.assign(active(),{turn:0,mirror:false,zoom:1,x:0,y:0});schedule();}};
-$('zoomIn').onclick=()=>{if(canAdjustPhoto()){window.CropEditor?.unlockDisplay();active().facePending=false;active().zoom=Math.min(4,(active().zoom||1)*1.12);schedule();}};
-$('zoomOut').onclick=()=>{if(canAdjustPhoto()){window.CropEditor?.unlockDisplay();active().facePending=false;active().zoom=Math.max(1,(active().zoom||1)/1.12);schedule();}};
+$('zoomIn').onclick=()=>{if(canAdjustPhoto()){window.CropEditor?.unlockDisplay();active().facePending=false;active().zoom=clampPhotoZoom((active().zoom||1)*1.12);schedule();}};
+$('zoomOut').onclick=()=>{if(canAdjustPhoto()){window.CropEditor?.unlockDisplay();active().facePending=false;active().zoom=clampPhotoZoom((active().zoom||1)/1.12);schedule();}};
 $('compare').onpointerdown=e=>{if(!canAdjustPhoto())return;e.preventDefault();peek=true;schedule();};
 for(const name of ['pointerup','pointercancel','pointerleave'])$('compare').addEventListener(name,()=>{peek=false;schedule();});
 $('preview').addEventListener('contextmenu',e=>e.preventDefault());
-(async()=>{for(const p of [...state.photos]){try{await loadPhoto(p);}catch(e){}}state.photos=state.photos.filter(p=>images.has(p.src));state.active=Math.min(state.active,Math.max(0,state.photos.length-1));if(window.LayerEditor)await LayerEditor.ready;if(window.TemplateStudio)await TemplateStudio.ensureCurrent();poll();render();setInterval(poll,900);})();
+const editorScriptsReady=new Promise(resolve=>{
+ document.addEventListener('DOMContentLoaded',()=>{
+  editorScriptsLoaded=true;
+  setInterval(poll,900);
+  poll();
+  schedule();
+  resolve();
+ },{once:true});
+});
+(async()=>{
+ const draft=state,failed=[];
+ for(const p of [...draft.photos]){
+  try{await loadPhoto(p);}catch{failed.push(p);}
+ }
+ for(const p of failed){
+  if(state!==draft||!state.photos.includes(p))continue;
+  try{await loadPhoto(p);}catch{failedDraftPhotos.add(p);}
+ }
+ if(state===draft&&draft.photos.some(p=>failedDraftPhotos.has(p)))toast('有照片暂时未载入，点对应缩略图重试');
+ await editorScriptsReady;
+ if(window.LayerEditor)await LayerEditor.ready;if(window.TemplateStudio)await TemplateStudio.ensureCurrent();render();})();

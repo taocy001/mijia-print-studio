@@ -8,6 +8,7 @@ __pycache__/
 *.apk
 *.keystore
 *.jks
+/.signing/
 *.log
 .env
 .env.*

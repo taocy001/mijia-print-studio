@@ -21,6 +21,7 @@ import org.json.*;
 public final class MainActivity extends Activity {
     private static final String HOST="studio.local";
     private WebView web;
+    private volatile String displayCutouts="[]";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final java.util.concurrent.atomic.AtomicBoolean cutting=new java.util.concurrent.atomic.AtomicBoolean();
     private boolean picking,sharingAirPrint;
@@ -41,7 +42,18 @@ public final class MainActivity extends Activity {
         web=new WebView(this);updateSystemTheme();
         android.widget.FrameLayout root=new android.widget.FrameLayout(this);root.setBackgroundColor((getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES?Color.rgb(17,18,20):Color.rgb(245,245,247));
         root.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
-        root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets system=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(system.left,system.top,system.right,Math.max(system.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom));return WindowInsets.CONSUMED;});
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            boolean side=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            android.graphics.Insets system=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            v.setPadding(side?0:system.left,side?0:system.top,side?0:system.right,Math.max(side?0:system.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom));
+            JSONArray bounds=new JSONArray();float density=getResources().getDisplayMetrics().density;
+            if(side&&insets.getDisplayCutout()!=null){
+                android.graphics.Path path=insets.getDisplayCutout().getCutoutPath();
+                if(path!=null){RectF r=new RectF();path.computeBounds(r,true);try{bounds.put(new JSONObject().put("left",r.left/density).put("top",r.top/density).put("right",r.right/density).put("bottom",r.bottom/density));}catch(Exception ignored){}}
+            }
+            displayCutouts=bounds.toString();if(web!=null)web.post(()->web.evaluateJavascript("window.updateCameraAvoidance&&window.updateCameraAvoidance()",null));
+            return WindowInsets.CONSUMED;
+        });
         setContentView(root);
         WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -88,6 +100,11 @@ public final class MainActivity extends Activity {
         int color=dark?Color.rgb(17,18,20):Color.rgb(245,245,247);
         getWindow().setStatusBarColor(color);getWindow().setNavigationBarColor(color);
         getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        boolean side=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        getWindow().setDecorFitsSystemWindows(false);
+        WindowManager.LayoutParams attributes=getWindow().getAttributes();attributes.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;getWindow().setAttributes(attributes);
+        WindowInsetsController controller=getWindow().getInsetsController();if(controller!=null){controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);if(side)controller.hide(WindowInsets.Type.systemBars());else controller.show(WindowInsets.Type.systemBars());}
+        getWindow().getDecorView().requestApplyInsets();
         if(web!=null)web.setBackgroundColor(color);
     }
     private void event(String type,Object value){main.post(()->{if(web!=null)try{web.evaluateJavascript("window.nativeEvent&&window.nativeEvent("+new JSONObject().put("type",type).put("value",value)+")",null);}catch(Exception ignored){}});}
@@ -226,6 +243,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String resetPairing(){return SharingService.resetPairing(MainActivity.this);}
         @JavascriptInterface public void stopSharing(){SharingService.stopSharing();}
         @JavascriptInterface public void resumeSharing(){SharingService.resumeQueue();}
+        @JavascriptInterface public String displayCutouts(){return displayCutouts;}
         @JavascriptInterface public boolean landscape(){return getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;}
 
         @JavascriptInterface public String state(){try{JSONObject state=Store.state(MainActivity.this),current=state.getJSONObject("job"),waiting=PrintJobs.state(MainActivity.this,"local").getJSONObject("job");if((!current.has("token")||Store.terminal(current))&&"queued".equals(waiting.optString("phase")))state.put("job",waiting).put("unresolved",true);JSONArray history=state.optJSONArray("history");if(history!=null)for(int i=0;i<history.length();i++)Reprints.decorate(MainActivity.this,"local",history.getJSONObject(i));return state.put("permission",granted()).put("capabilities",new JSONObject().put("historyStorage",true)).toString();}catch(Exception e){return "{}";}}
@@ -268,7 +286,7 @@ public final class MainActivity extends Activity {
                 synchronized(Store.LOCK){
                     JSONObject previous=Store.read(MainActivity.this,"job.json");
                     if(Store.busy||(previous.has("token")&&!Store.terminal(previous)))throw new IOException("请先处理当前打印任务");
-                    if(payload.length()>18000000)throw new IOException("照片数据过大");
+                    if(payload.length()>PrintJobs.MAX_REQUEST_BYTES)throw new IOException("照片数据过大");
                     JSONObject first=PrintJobs.prepare(MainActivity.this,"local",UUID.randomUUID().toString(),payload);
                     Store.write(MainActivity.this,"job.json",first);
                     main.post(()->service("print"));return new JSONObject().put("ok",true).toString();

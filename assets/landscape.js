@@ -26,3 +26,19 @@
  window.screen.orientation?.addEventListener('change',updateEditorOrientation);
  updateEditorOrientation();
 })();
+
+/* Native cutout rectangles avoid only controls that intersect the camera hole. */
+(()=>{
+ let frame=0;
+ window.updateCameraAvoidance=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{
+  const native=typeof window.Studio?.displayCutouts==='function';document.body.classList.toggle('native-cutout-aware',native);
+  const controls=document.querySelectorAll('.topbar button,#landscapeActions button,.dock button,.editor-controls .photo-item,.editor-controls .add-photo');
+  controls.forEach(b=>b.style.removeProperty('translate'));
+  if(!native||!document.body.classList.contains('landscape')||document.body.classList.contains('desktop-editor'))return;
+  let cuts=[];try{cuts=JSON.parse(Studio.displayCutouts());}catch(e){return;}
+  for(const b of controls){const r=b.getBoundingClientRect();if(!r.width||!r.height)continue;for(const c of cuts){if(r.right>c.left-6&&r.left<c.right+6&&r.bottom>c.top-6&&r.top<c.bottom+6){const dx=(c.left+c.right)/2<innerWidth/2?c.right+6-r.left:c.left-6-r.right;b.style.translate=dx+'px 0';break;}}}
+ });};
+ window.addEventListener('resize',updateCameraAvoidance);window.addEventListener('studio-state',updateCameraAvoidance);
+ new MutationObserver(updateCameraAvoidance).observe(document.body,{attributes:true,attributeFilter:['class']});
+ updateCameraAvoidance();
+})();

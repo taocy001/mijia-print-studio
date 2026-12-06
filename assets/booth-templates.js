@@ -13,12 +13,13 @@ window.BoothTemplates=(()=>{
  ];
  const catalog=series.flatMap(([group,category,names,bg,ink,accent])=>names.map((name,i)=>({id:`booth-${group}-${i+1}`,style:`booth-${group}-${i+1}`,names:{zh:name},category,group,slots:i+1,bg,ink,accent})));
  const refreshed=catalog.filter(t=>t.group!=='puzzle').map(t=>({...t,id:t.id.replace('booth-','booth-v2-'),style:t.style.replace('booth-','booth-v2-'),version:2,names:{zh:t.names.zh.replace('四连拍','四格').replace('四连','四格')}}));catalog.push(...refreshed);
- catalog.push(...PlayfulTemplates.catalog,...EverydayTemplates.catalog);series.push(...PlayfulTemplates.series,...EverydayTemplates.series);
+ catalog.push(...StoryTemplates.catalog,...PlayfulTemplates.catalog,...EverydayTemplates.catalog);series.push(...PlayfulTemplates.series,...EverydayTemplates.series);
  const atlas=new Image();
  const ready=new Promise((resolve,reject)=>{atlas.onload=()=>{window.schedule?.();resolve();};atlas.onerror=()=>reject(Error('卡通贴纸未能加载，请重新打开页面'));atlas.src='booth-mascots.webp';});ready.catch(()=>{});
  function sticker(ctx,index,cx,cy,height,angle=0){if(!atlas.complete||!atlas.naturalWidth)return;const sw=atlas.naturalWidth/4,sh=atlas.naturalHeight*.35,sx=index%4*sw,sy=atlas.naturalHeight*(index<4?.13:.53),width=height*sw/sh;ctx.save();ctx.translate(cx,cy);ctx.rotate(angle);ctx.drawImage(atlas,sx,sy,sw,sh,-width/2,-height/2,width,height);ctx.restore();}
  const get=id=>catalog.find(t=>t.id===id),current=()=>state.mode==='collage'?get(state.collageTemplateId):null;
  function frames(w,h,e){
+  if(e.version===5)return StoryTemplates.frames(w,h,e);
   if(e.version===4)return EverydayTemplates.frames(w,h,e);
   if(e.version===3)return PlayfulTemplates.frames(w,h,e);
   if(e.version===2)return creativeFrames(w,h,e);
@@ -59,6 +60,7 @@ window.BoothTemplates=(()=>{
   ctx.strokeStyle='#47515b';ctx.lineWidth=u*.0025;ctx.strokeRect(0,0,b.w,b.h);ctx.restore();
  }
  function paint(ctx,photos,x,y,w,h,e){
+  if(e.version===5)return StoryTemplates.paint(ctx,photos,x,y,w,h,e);
   if(e.version===4)return EverydayTemplates.paint(ctx,photos,x,y,w,h,e);
   if(e.version===3)return PlayfulTemplates.paint(ctx,photos,x,y,w,h,e);
   if(e.version===2)return paintCreative(ctx,photos,x,y,w,h,e);
@@ -121,6 +123,7 @@ window.BoothTemplates=(()=>{
  }
  function available(id,w,h){
   const e=get(id);if(!e||!e.version)return !e||e.group==='puzzle';
+  if(e.version===5)return StoryTemplates.available(e,w,h);
   if(e.version===4)return EverydayTemplates.available(e,w,h);
   if(e.version===3)return PlayfulTemplates.available(e,w,h);
   return creativeFrames(w,h,e).every(f=>{

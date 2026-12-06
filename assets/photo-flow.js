@@ -59,7 +59,32 @@ window.PhotoFlow=(()=>{
  const dragStyle=document.createElement('style');dragStyle.textContent='#photos [data-photo]{touch-action:none;user-select:none;-webkit-user-select:none}#photos [data-photo] img{-webkit-user-drag:none;pointer-events:none}#photos .photo-drag-source{opacity:.55}#photos .photo-insert-before{box-shadow:-4px 0 0 var(--gold,#dcc17b)}#photos .photo-insert-after{box-shadow:4px 0 0 var(--gold,#dcc17b)}body.landscape:not(.desktop-editor) #photos .photo-insert-before{box-shadow:0 -4px 0 var(--gold,#dcc17b)}body.landscape:not(.desktop-editor) #photos .photo-insert-after{box-shadow:0 4px 0 var(--gold,#dcc17b)}.photo-order-ghost img{width:100%;height:100%;object-fit:cover}.photo-order-ghost{overflow:hidden;border:2px solid var(--gold,#dcc17b);border-radius:9px;background:var(--bg)}';document.head.append(dragStyle);
  function apply(id){if(window.PhotoWorks)return PhotoWorks.apply(id);const target=basics.find(t=>t.id===id)?.slots||BoothTemplates.get(id)?.slots||1;if(target*(state.media===5014?2:1)>photoBatchLimit()){toast(`此模板每页需要 ${target*(state.media===5014?2:1)} 张照片，请在电脑或平板大屏上使用`);return;}if(window.EffectBrowser?.kind()!=='templates')window.EffectBrowser?.exit(false);window.LayerEditor?.select(null);const work=()=>{const b=basics.find(t=>t.id===id),booth=BoothTemplates.get(id);state.photoLayout=b?.id||null;state.collageTemplateId=booth?.slots>1?id:null;state.photoBatchTemplate=!b?id:null;state.templateId=!b&&id!=='polaroid'&&!(booth?.slots>1)?id:null;state.mode=booth?.slots>1||b?.slots>1?'collage':id==='polaroid'?'polaroid':state.templateId?'template':'photo';if(state.mode==='collage')state.collageLayout=booth?'booth':b.id.startsWith('grid')?'grid':b.id;for(const p of state.photos)p.templateId=state.templateId;if(multiple()){state.collageBorder??=0;selection();state.active=selection()[0]||0;}};if(window.EditHistory)EditHistory.run(work,'photo-layout',historyOwner());else work();schedule();}
  function openMissing(){const n=missing(),room=photoBatchLimit()-state.photos.length;openSheet('photoMissing','补齐照片',`<p class="hint">当前模板还缺 ${n} 张照片。</p>${room>=n?`<button class="full-button" id="fillPhotoPage">补选 ${n} 张照片</button>`:`<p class="hint">当前屏幕最多 ${photoBatchLimit()} 张照片，请选择照片数量更少的模板，或在大屏上继续编辑。</p>`}<button class="full-button secondary-button" id="chooseAnotherTemplate">选择其他模板</button>`);if($('fillPhotoPage'))$('fillPhotoPage').onclick=()=>{closeSheet();bridge('pick',Math.min(n,room));};$('chooseAnotherTemplate').onclick=()=>TemplateStudio.open();}
- function refresh(){$('photoPages')?.remove();if(!enabled())return;const selected=selection();$('photos').querySelectorAll('[data-photo]').forEach(b=>{b.querySelector('.photo-use')?.remove();const i=+b.dataset.photo;b.title='点击切换作品 · 拖动调整照片顺序';b.classList.toggle('unused-photo',multiple()&&!selected.includes(i));if(multiple()||window.PhotoWorks?.split()){const badge=document.createElement('span');badge.className='photo-use';badge.textContent=window.PhotoWorks?.split()?`第 ${Math.floor(i/2)+1} 页 · ${PhotoWorks.splitHorizontal()?(i%2?'右':'左'):(i%2?'下':'上')}幅`:selected.includes(i)?(i===state.active?'当前 · ':'')+'位置 '+(selected.indexOf(i)+1):'未使用';b.append(badge);b.setAttribute('aria-label',`照片 ${i+1}，${badge.textContent}，点击编辑此照片的作品`);}});$('dockMeta').textContent=PAPER[state.media][0]+' · '+count()+' 页';$('layoutSummary').textContent=summary();}
+ function refresh(){
+  $('photoPages')?.remove();
+  if(!enabled())return;
+  const selected=selection(),multi=multiple(),split=window.PhotoWorks?.split();
+  const halves=split&&PhotoWorks.splitHorizontal()?['左','右']:['上','下'];
+  $('photos').querySelectorAll('[data-photo]').forEach(b=>{
+   b.querySelector('.photo-use')?.remove();
+   const i=+b.dataset.photo;
+   b.title='点击切换作品 · 拖动调整照片顺序';
+   b.classList.toggle('unused-photo',multi&&!selected.includes(i));
+   if(!multi&&!split)return;
+   const badge=document.createElement('span');badge.className='photo-use';
+   let description;
+   if(split){
+    const page=Math.floor(i/2)+1,half=halves[i%2];
+    badge.classList.add('split-position');
+    badge.textContent=page+'页·'+half;
+    description='第 '+page+' 页 · '+half+'幅';
+   }else{
+    description=selected.includes(i)?(i===state.active?'当前 · ':'')+'位置 '+(selected.indexOf(i)+1):'未使用';
+    badge.textContent=description;
+   }
+   b.append(badge);b.setAttribute('aria-label',`照片 ${i+1}，${description}，点击编辑此照片的作品`);
+  });
+  $('dockMeta').textContent=PAPER[state.media][0]+' · '+count()+' 页';$('layoutSummary').textContent=summary();
+ }
  normalizeOrder();
  return {normalizeOrder,orderOwner,reorder,multiple,selection,choosePhoto,removeIndex,restoreIndex,basics,enabled,basic,capacity,count,index,missing,pagePhotos,validate,summary,paintBasic,apply,inheritedTemplate,refresh,openMissing,historyOwner};
 })();

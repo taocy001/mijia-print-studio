@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 buf=io.BytesIO();Image.new('RGB',(120,180),'#5384a9').save(buf,'JPEG');jpeg=buf.getvalue()
 with sync_playwright() as p:
- b=p.chromium.launch();page=b.new_page(viewport={'width':1440,'height':1000});errors=[]
+ b=p.chromium.launch();page=b.new_page(viewport={'width':390,'height':844});errors=[]
  page.on('pageerror',lambda e:errors.append(str(e)))
  page.add_init_script("window.Studio={state:()=>JSON.stringify({permission:true,device:{},history:[]}),landscape:()=>false,cutout:()=>'{\"ok\":true}',printBatch:()=>{throw Error('Printing forbidden')}}")
  def route(r):

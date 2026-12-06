@@ -1,4 +1,31 @@
-.print-process{margin:0 0 16px;display:grid;justify-items:center;gap:8px}
-.print-process canvas{display:block;width:100%;height:clamp(80px,calc(var(--drawer-height,70dvh) - 240px),280px);object-fit:contain;background:#17181a;border-radius:12px}
-.print-process figcaption{font-size:13px;color:inherit;text-align:center}
-.print-process small{font-size:11px;color:var(--muted,#92939a);text-align:center}
+/* The image and controls share a single viewport-sized grid cell. */
+#sheet.sheet.print-screen,
+html body:is(.landscape,.desktop-editor) #sheet.sheet.print-screen{
+ position:fixed;inset:0;transform:none;width:100%;height:100dvh!important;max-width:none;max-height:none;
+ display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);margin:0;padding:0;
+ border:0;border-radius:0;background:#141518;color:#fff;isolation:isolate
+}
+#sheet.print-screen #sheetHandle{display:none}
+#sheet.print-screen>header,
+.browser-client body.desktop-editor #sheet.print-screen>header{
+ grid-area:1/1;align-self:start;z-index:2;min-height:52px;margin:0;border:0;cursor:default;
+ padding:calc(6px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 12px max(12px,env(safe-area-inset-left));
+ color:#fff;background:linear-gradient(#111c,#1119 72%,transparent)
+}
+#sheet.print-screen>header button{touch-action:manipulation}
+#sheet.print-screen #sheetBody,
+.browser-client body.desktop-editor #sheet.print-screen #sheetBody{
+ grid-area:1/1;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+ gap:6px;padding:0 max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+ min-width:0;min-height:0;scrollbar-gutter:auto;overflow:auto
+}
+.print-process{display:contents}
+.print-process canvas{
+ position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none
+}
+.print-process figcaption,#sheet.print-screen #liveJobMessage{
+ position:relative;max-width:min(100%,45em);margin:0;padding:5px 14px;border-radius:12px;
+ background:#191a1ee8;color:white;text-align:center;font-size:14px;line-height:1.45
+}
+.print-process figcaption:empty,.print-process.loaded ~ #liveJobMessage{display:none}
+#sheet.print-screen #sheetBody>.full-button{position:relative;flex:none;margin:0;width:min(100%,280px)}

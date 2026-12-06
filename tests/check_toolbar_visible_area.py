@@ -22,7 +22,7 @@ with sync_playwright() as runtime:
    else:request.fulfill(status=404,body='Missing')
   page.route('**/*',route);page.goto('https://toolbar.test/');page.wait_for_function('window.BrowserTransport&&window.LayerEditor')
   with page.expect_file_chooser() as chooser:page.locator('#addFirst').click()
-  chooser.value.set_files({'name':'synthetic.jpg','mimeType':'image/jpeg','buffer':jpeg});page.wait_for_function('state.photos.length===1&&images.has(state.photos[0].src)');page.wait_for_timeout(150)
+  chooser.value.set_files({'name':'synthetic.jpg','mimeType':'image/jpeg','buffer':jpeg});page.locator('#galleryContinue').click();page.wait_for_function('state.photos.length===1&&images.has(state.photos[0].src)');page.wait_for_timeout(150)
   def geometry():return page.evaluate("""()=>{const rect=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom};};const add=$('addMore'),r=add.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{bar:rect(document.querySelector('.photo-tools')),workspace:rect(document.querySelector('.workspace')),photos:rect($('photos')),hit:!!hit&&!!hit.closest('#addMore'),saved:localStorage.getItem('liuying-toolbar-position')};}""")
   first=geometry();assert first['hit'],(width,height,first)
   assert first['bar']['bottom']<=first['workspace']['bottom']+1 and first['bar']['right']<=first['workspace']['right']+1,(width,height,first)

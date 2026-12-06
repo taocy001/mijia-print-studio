@@ -10,7 +10,7 @@ import org.json.*;
 final class WebApi implements LocalHttp.Handler {
  private final Context context;final WebSessions sessions;private final Object imageLock=new Object();
  WebApi(Context c)throws IOException{context=c;sessions=new WebSessions(c.getFilesDir());}
- static String mime(String path){return path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":path.endsWith(".svg")?"image/svg+xml":path.endsWith(".ttf")?"font/ttf":path.endsWith(".png")?"image/png":path.endsWith(".jpg")?"image/jpeg":"text/html; charset=utf-8";}
+ static String mime(String path){return path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":path.endsWith(".svg")?"image/svg+xml":path.endsWith(".ttf")?"font/ttf":path.endsWith(".png")?"image/png":path.endsWith(".webp")?"image/webp":path.endsWith(".jpg")?"image/jpeg":"text/html; charset=utf-8";}
  private void grantHistory(WebSessions.Session s,JSONObject state)throws JSONException{synchronized(s){JSONObject job=state.optJSONObject("job");if(job!=null&&job.has("file"))s.files.add("/private/"+job.getString("file"));JSONArray history=state.optJSONArray("history");if(history!=null)for(int i=0;i<history.length();i++)if(history.getJSONObject(i).has("file"))s.files.add("/private/"+history.getJSONObject(i).getString("file"));}}
  private LocalHttp.Response json(int status,JSONObject object){return LocalHttp.Response.text(status,"application/json; charset=utf-8",object.toString());}
  private static byte[] bytes(InputStream in)throws IOException{try(InputStream source=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=source.read(b))!=-1)out.write(b,0,n);return out.toByteArray();}}

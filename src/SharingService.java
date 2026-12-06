@@ -49,8 +49,9 @@ public final class SharingService extends PrintService {
  static boolean queuePaused(){SharingService s=instance;return s!=null&&s.paused;}
  static void refreshAdvertisement(){SharingService s=instance;if(s!=null)s.main.post(s::syncAdvertisement);}
  private void syncAdvertisement(){
-  boolean wanted=!closing&&ipp!=null&&PrinterStatus.ready(this,paused);
-  int paper=PrinterStatus.media(this);String formats=paper==5012&&PrinterStatus.splice?"image/jpeg,application/pdf":String.join(",",AirPrintPages.FORMATS);
+  // Discovery stays visible with the last verified tray; IPP rechecks stale state on demand.
+  int paper=PrinterStatus.discoveryMedia(this,paused);boolean wanted=!closing&&ipp!=null&&paper!=0;
+ String formats=paper==5012&&PrinterStatus.splice?"image/jpeg,application/pdf":String.join(",",AirPrintPages.FORMATS);
   advertise(advertisement.update(wanted,paper+"|"+formats,System.currentTimeMillis()>=announceRetry),formats);
  }
  private void advertise(AirPrintAdvertisement.Action action,String formats){

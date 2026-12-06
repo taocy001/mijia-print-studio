@@ -45,7 +45,7 @@ final class HistoryStorage {
   Set<String> blocked=new HashSet<>();Map<String,Set<String>> users=new HashMap<>();Map<String,Map<Integer,String>> indices=new HashMap<>();Map<String,Integer> counts=new HashMap<>();
   for(Entry e:p.entries){JSONObject j=e.value;if(!owner.equals(j.optString("owner"))||!e.closed||j.optString("token").isEmpty())blocked.add(e.group);
    int count=j.optInt("batchCount",1),index=j.optInt("batchIndex",1);Integer prior=counts.put(e.group,count);Map<Integer,String> slots=indices.computeIfAbsent(e.group,k->new HashMap<>());String old=slots.put(index,j.optString("token"));
-   if(count<1||count>6||index<1||index>count||(prior!=null&&prior!=count)||(old!=null&&!old.equals(j.optString("token"))))blocked.add(e.group);
+   if(count<1||count>PrintJobs.MAX_PAGES||index<1||index>count||(prior!=null&&prior!=count)||(old!=null&&!old.equals(j.optString("token"))))blocked.add(e.group);
    for(String name:paths(j)){users.computeIfAbsent(name,k->new HashSet<>()).add(e.group);try{file(c,name);}catch(IOException error){blocked.add(e.group);}if(protectedFiles.contains(name))blocked.add(e.group);}
   }
   for(String group:p.groups)if(indices.getOrDefault(group,Collections.emptyMap()).size()!=counts.getOrDefault(group,0))blocked.add(group);

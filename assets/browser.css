@@ -77,6 +77,16 @@
  .browser-client body.desktop-editor .template-categories button[aria-pressed=true]{background:var(--gold);color:#242424}
 }
 
+#gallerySizing{display:flex;align-items:center;gap:6px;font-size:13px}
+#gallerySizing span{margin-right:auto}
+#gallerySizing button{min-width:44px;font-size:20px}
+#galleryChoices{display:grid;grid-template-columns:repeat(var(--gallery-columns,3),minmax(0,1fr));gap:6px;max-height:45dvh;overflow:auto;touch-action:pan-y}
+#galleryChoices label{position:relative;display:grid;align-content:start;min-width:0;cursor:pointer}
+#galleryChoices img{width:100%;aspect-ratio:1;object-fit:contain;background:var(--sage);border-radius:6px}
+#galleryChoices input{position:absolute;top:2px;left:2px;z-index:1}
+#galleryChoices label span{font-size:12px;overflow-wrap:anywhere}
+#galleryPair{display:inline-block;margin:8px 0}
+
 /* Compact desktop group selector; mobile keeps its existing categories. */
 .desktop-template-category{display:none}
 @media(min-width:1000px) and (pointer:fine){

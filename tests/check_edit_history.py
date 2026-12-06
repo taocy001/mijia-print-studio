@@ -64,9 +64,9 @@ with sync_playwright() as p:
     page.evaluate("LayerEditor.create({kind:'text',text:'First'});LayerEditor.openEditor(LayerEditor.selected())")
     page.locator('#layerText').fill('Changed text')
     page.evaluate('active().x=.42;active().y=-.23;render()')
-    page.evaluate('closeSheet()');page.locator('#editorUndo').click()
+    page.evaluate('closeSheet()');page.locator('#menuBtn').focus();page.keyboard.press('Control+z')
     assert page.evaluate("LayerEditor.paperList()[0].text==='First'&&active().x===.42&&active().y===-.23"),'Text undo must retain automatic face crop while input was pending'
-    page.locator('#editorRedo').click()
+    page.keyboard.press('Control+Shift+z')
     assert page.evaluate("LayerEditor.paperList()[0].text==='Changed text'")
     # Undo invalidates existing object-edit closures before another edit can target stale objects.
     page.evaluate("LayerEditor.openEditor(LayerEditor.paperList()[0])")
@@ -94,7 +94,7 @@ with sync_playwright() as p:
     }""")
     for theme in ['light','dark']:
         page.emulate_media(color_scheme=theme);page.evaluate('closeSheet()')
-        style=page.evaluate("()=>{const b=$('editorRedo'),r=$('editorToolbar'),s=getComputedStyle(b),bg=getComputedStyle(r);return {color:s.color,background:bg.backgroundColor,width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height,disabled:b.disabled}}")
+        style=page.evaluate("()=>{const b=$('mirrorPhoto'),r=$('editorToolbar'),s=getComputedStyle(b),bg=getComputedStyle(r);return {color:s.color,background:bg.backgroundColor,width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height,disabled:b.disabled}}")
         def luminance(value):
             rgb=[int(n)/255 for n in re.findall(r'\d+',value)[:3]]
             values=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in rgb]

@@ -53,3 +53,45 @@ body.landscape:not(.desktop-editor) #effectRail:after{top:50%}
 
 /* In template browsing the photo owns its drag; only the surrounding artwork switches templates. */
 body.template-browsing #preview.photo-draggable,body.template-browsing #preview.photo-zoomed{touch-action:none!important;cursor:grab}
+
+/* Direct photo actions share the existing effect heading row. */
+.editor-head{justify-content:center}.editor-head #photoTools:not([hidden]){display:flex;justify-content:center;gap:20px;width:100%}.editor-head #photoTools[hidden]{display:none!important}.editor-head #photoTools button{display:flex;align-items:center;justify-content:center;width:44px;height:42px;padding:8px}.editor-head #photoTools svg{width:22px;height:22px}.editor-head #photoTools #compare,.editor-head #photoTools #reset,.editor-head #photoTools #zoomIn,.editor-head #photoTools #zoomOut{display:none!important}.editor-head #mirrorPhoto[aria-pressed=true]{color:var(--gold)}
+
+/* Mobile landscape uses the transverse axis to open/close the overlay. */
+body.landscape:not(.desktop-editor).effect-browsing:has(#sheet:not([hidden])) .workspace{right:var(--rail)}
+body.landscape:not(.desktop-editor) #sheet>header{touch-action:pan-y}
+
+body.landscape:not(.desktop-editor).effect-browsing #sheet.sheet.drawer-full{width:calc(100% - max(16px,var(--safe-left)) - var(--safe-right));right:var(--safe-right)}
+
+/* The leading edge of a landscape gallery corresponds to the portrait top. */
+body.landscape:not(.desktop-editor).effect-browsing #sheet.sheet{
+ display:grid;grid-template-columns:24px 64px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:0;
+ padding:8px max(8px,var(--safe-right)) 8px 0;
+}
+body.landscape:not(.desktop-editor).effect-browsing #sheet .sheet-handle{
+ display:flex;grid-column:1;grid-row:1;width:24px;height:100%;min-height:44px;margin:0;padding:0;cursor:ew-resize;
+}
+body.landscape:not(.desktop-editor).effect-browsing #sheet .sheet-handle>span{width:4px;height:34px}
+body.landscape:not(.desktop-editor).effect-browsing #sheet>header{
+ grid-column:2;grid-row:1;display:flex;flex-direction:column;justify-content:space-between;align-items:center;
+ min-width:0;margin:0;padding:8px 2px;cursor:ew-resize;touch-action:pan-y;
+}
+body.landscape:not(.desktop-editor).effect-browsing #sheet>header h2{font-size:16px;text-align:center;overflow-wrap:anywhere}
+body.landscape:not(.desktop-editor).effect-browsing #sheet #closeSheet.close{width:56px;min-height:44px}
+body.landscape:not(.desktop-editor).effect-browsing #sheet #sheetBody{grid-column:3;grid-row:1;min-width:0;padding:4px 2px 8px}
+
+/* Pinch changes gallery density; it never scales the editor or the page. */
+#sheet #sheetBody .density-grid{grid-template-columns:repeat(var(--gallery-columns),minmax(0,1fr))!important;gap:6px}
+#sheet #sheetBody .density-grid>button{min-width:0;min-height:0;padding:3px;overflow:hidden}
+#sheet #sheetBody .density-grid .template-card img,
+#sheet #sheetBody .density-grid .filter-swatch{width:100%;height:var(--gallery-image-height);max-height:none;object-fit:contain}
+#sheet #sheetBody .density-grid .filter-swatch img{width:100%;height:100%;object-fit:contain}
+#sheet #sheetBody .density-grid.emoji-grid button{height:var(--gallery-image-height)}
+#sheet #sheetBody .density-grid.emoji-grid img{max-width:100%;max-height:100%}
+#sheet #sheetBody .density-grid>button>span,#sheet #sheetBody .density-grid>button>small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sheet #sheetBody .density-grid[data-dense=true]>button>span,#sheet #sheetBody .density-grid[data-dense=true]>button>small{display:none}
+
+/* Resize continuously along the leading edge, then animate only the snap. */
+body.landscape:not(.desktop-editor).effect-browsing #sheet.sheet,body.landscape:not(.desktop-editor).effect-browsing #sheet.sheet.drawer-full{width:var(--drawer-width,var(--panel));right:var(--safe-right)}
+body.landscape:not(.desktop-editor).effect-browsing #sheet.sheet.drawer-animate{transition:width 180ms ease-out}
+body.landscape:not(.desktop-editor).effect-browsing #sheet>header{touch-action:none}

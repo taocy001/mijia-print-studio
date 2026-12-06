@@ -12,6 +12,25 @@ from .errors import describe as describe_errors, code as describe_code
 from .platform import sync_directory
 
 
+def supply_number(value, unknown):
+    if isinstance(value, str):
+        value = value.strip()
+        if value.isascii() and value.isdecimal() and len(value) <= 10:
+            value = int(value)
+    return value if type(value) is int and 0 <= value <= 2147483647 else unknown
+
+
+def paper_size(value):
+    if isinstance(value, dict):
+        value = value.get('media-size')
+    return supply_number(value, 0)
+
+
+def ribbon_remaining(value):
+    info = value.get('ribbon-info') if isinstance(value, dict) else None
+    return supply_number(info[2], -1) if isinstance(info, list) and len(info) > 2 else -1
+
+
 def terminal_info(info):
     keys=('job-state','transfer-status','file-size','transfer-size','print-page','printing-page-number','print-time','error-code','job-sub-state','job-state-reason')
     return {key:info[key] for key in keys if type(info.get(key)) in (int,float)}
@@ -39,7 +58,7 @@ class BluetoothPrinter:
         state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         key = hashlib.sha256(self.client.address.encode()).hexdigest()[:24]
         self.intent = state_dir / (key + '.json')
-        self.client.open(lock_timeout=0 if status_only else 5, attempts=2)
+        self.client.open(lock_timeout=0 if status_only else 5, attempts=1 if status_only else 2)
 
     def close(self):
         self.client.close()
@@ -53,7 +72,7 @@ class BluetoothPrinter:
         return self.client.rpc('get_prop', list(names))
 
     def get_media_size(self):
-        return self.get_prop('media-size')[0]['media-size']
+        return paper_size(self.get_prop('media-size')[0])
 
     def _record(self, record, *, create=False):
         flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if create else os.O_TRUNC)
@@ -103,7 +122,7 @@ class BluetoothPrinter:
         jobs = self.client.rpc('get-job-id-list', {})
         alert=describe_errors(status[0])
         if alert:raise RuntimeError('照片尚未提交：'+alert)
-        if status[1].get('media-size') != (5012 if media_size == 5014 else media_size):raise RuntimeError('纸盒与选择的相纸不一致，请核对后重试')
+        if paper_size(status[1]) != (5012 if media_size == 5014 else media_size):raise RuntimeError('纸盒与选择的相纸不一致，请核对后重试')
         if jobs.get('job-id-list') not in ('',[]):raise RuntimeError('打印机仍有任务，请等待当前任务结束')
         record = {'phase': 'creating'}
         if on_state:on_state(dict(record))
@@ -127,6 +146,7 @@ class BluetoothPrinter:
         else:self.client.upload(job, payload)
         log('传输完成，等待打印机确认打印结果…')
         cancel_sent=False
+        observe_stage=True
         for _ in range(150):
             if on_cancel and on_cancel() and not cancel_sent:
                 self.client.rpc("cancel-job", {"job-id":job});cancel_sent=True
@@ -137,13 +157,26 @@ class BluetoothPrinter:
                 raise RuntimeError('打印状态未确认；保留记录，不自动重试')
             info = matches[0]
             state = info.get('job-state')
-            if on_progress:on_progress(dict(stage='waiting',device=terminal_info(info),sampleAt=int(time.time()*1000)))
+            if on_progress:
+                device=terminal_info(info)
+                if observe_stage and state in (2,3,4,6):
+                    try:
+                        raw=self.get_prop('printer-sub-state')
+                        if isinstance(raw,list) and raw and str(raw[0]).isdigit():device['printer-sub-state']=int(raw[0])
+                    except Exception:
+                        # Optional stage telemetry must not interrupt monitoring this job.
+                        observe_stage=False
+                on_progress(dict(stage='waiting',device=device,sampleAt=int(time.time()*1000)))
             if state == 5:
                 values=self.get_prop('printer-state-alerts','ribbon-info')
-                record.update(phase='held',job=job,info=terminal_info(info),alert=values[0],ribbon=values[1].get('ribbon-info',[0,0,-1])[2])
+                record.update(phase='held',job=job,info=terminal_info(info),alert=values[0],ribbon=ribbon_remaining(values[1] if len(values)>1 else None))
                 self._record(record)
                 if on_state:on_state(dict(record))
-                raise RuntimeError('打印机暂停：'+describe_errors(record['alert'])+'；色带余量 '+str(record['ribbon'])+' 张；请检查设备后核对原任务')
+                reasons = [describe_errors(record['alert'])]
+                if record['ribbon'] >= 0:
+                    reasons.append(f"色带余量 {record['ribbon']} 张")
+                reasons.append('请检查设备后核对原任务')
+                raise RuntimeError('打印机暂停：'+'；'.join(filter(None,reasons)))
             if state in (7, 8, 9):
                 self.last_state=state;self.last_info=terminal_info(info)
                 message=terminal_message(self.last_info)

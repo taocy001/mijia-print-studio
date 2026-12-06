@@ -51,6 +51,22 @@ class Queue(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.public(self.job)['telemetry']['device']['job-sub-state'],4321)
         self.assertTrue(self.printer.intent.exists())
 
+    async def test_sheet_and_color_clocks_survive_polling(self):
+        def complete(files,**callbacks):
+            callbacks['on_state']({'phase':'uploading','job':1})
+            observe=callbacks['on_progress']
+            for timestamp,sheet,color,clock in [(1000,0,3015,(1000,1000)),(2500,1,3018,(1000,2500)),
+                                                (4600,1,3018,(1000,2500)),(9000,1,3019,(1000,9000)),
+                                                (67000,2,3015,(67000,67000))]:
+                observe({'stage':'waiting','sampleAt':timestamp,'device':{'job-state':3,'printing-page-number':sheet,'printer-sub-state':color}})
+                sample=self.core.public(self.job)['telemetry']
+                self.assertEqual((sample['sheetStartedAt'],sample['stageStartedAt']),clock)
+            return True
+        self.job['pages']=self.job['pages'][:1]
+        with patch.object(self.printer,'print_photo',side_effect=complete):
+            await self.run_job()
+        self.assertEqual(self.job['phase'],'done')
+
     async def test_current_page_preview_uses_submitted_page(self):
         self.job['pages'][1].update(file='second.jpg',orientation='landscape',media=5014)
         self.job['currentPage']=1

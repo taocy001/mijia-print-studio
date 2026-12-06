@@ -74,6 +74,9 @@ class AirPrint(Capabilities):
             if req.version not in ((1,1),(2,0)):raise IppFailure(0x0503,'unsupported IPP version')
             for row in self.rows:
                 if row['phase']=='receiving' and time.time()-row['created']>300:row.update(phase='aborted',message='Document timeout');self.save()
+            if req.code in (2,4,5,6,11):
+                try:await self.core.refresh_status()
+                except UserError:pass
             if req.code==11:attrs=self.printer_attributes()
             elif req.code==4:self._validate(req)
             elif req.code in (2,5,6):
@@ -96,7 +99,7 @@ class AirPrint(Capabilities):
                         if not req.document:raise IppFailure(0x0400,'empty document')
                         row.update(phase='rendering',documentKey=key);self.save()
                         try:
-                            if not self.core.io_lock.locked():await self.core.status()
+                            if not self.core.io_lock.locked():await self.core.refresh_status()
                             if not self.core.airprint_ready():raise IppFailure(0x0507,'printer unavailable')
                             if self.media not in (5009,5012,5014):raise IppFailure(0x040b,'unsupported loaded paper')
                             await self.render(req,row)

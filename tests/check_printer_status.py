@@ -17,17 +17,21 @@ class Printer implements AutoCloseable{static int opened,closed;static boolean f
 class Thread{static int failure;final Runnable work;Thread(Runnable r,String name){work=r;}void start(){if(failure==1)throw new IllegalStateException("Synthetic start failure");if(failure==2)throw new OutOfMemoryError("Synthetic start failure");work.run();}}
 public class StatusTest{
  static int checks;static final Context context=new Context();static void check(boolean v,String message){checks++;if(!v)throw new AssertionError(message);}
- static void elapsed()throws Exception{java.lang.reflect.Field field=PrinterStatus.class.getDeclaredField("lastAttempt");field.setAccessible(true);field.setLong(null,System.currentTimeMillis()-61000);}
+ static void elapsed()throws Exception{java.lang.reflect.Field field=PrinterStatus.class.getDeclaredField("lastAttempt");field.setAccessible(true);field.setLong(null,System.nanoTime()/1000000-121000);Store.device.put("checkedAt",0);}
  public static void main(String[]args)throws Exception{
-  check(!PrinterStatus.released,"New process permits automatic checks");
-  PrinterStatus.refresh(context,false);check(Printer.opened==1&&Printer.closed==1&&!Store.busy,"Initial auto probe closes and releases");check(PrinterStatus.ready(context,false),"Fresh status usable without manual detection");
-  PrinterStatus.refresh(context,false);check(Printer.opened==1,"Foreground ticks throttle before 60 seconds");elapsed();PrinterStatus.refresh(context,false);check(Printer.opened==2,"Periodic refresh after interval");
-  PrinterStatus.release(context);elapsed();PrinterStatus.refresh(context,false);check(PrinterStatus.released&&Printer.opened==2,"Explicit pause prevents automatic reconnect");PrinterStatus.refresh(context,true);check(!PrinterStatus.released&&Printer.opened==3,"Manual detection resumes");PrinterStatus.refresh(context,true);check(Printer.opened==4,"Manual detection bypasses throttle");
-  Store.busy=true;elapsed();PrinterStatus.refresh(context,false);PrinterStatus.refresh(context,true);check(Printer.opened==4&&Store.busy,"Busy probe cannot steal print lock");Store.busy=false;
-  Store.job=new JSONObject().put("token","synthetic").put("phase","uncertain");elapsed();PrinterStatus.refresh(context,false);PrinterStatus.refresh(context,true);check(Printer.opened==6&&!Store.busy,"Unresolved print permits read-only probes");check(!PrinterStatus.ready(context,false),"Unresolved job still blocks printing and AirPrint");
-  Store.job.put("phase","done");elapsed();PrinterStatus.refresh(context,false);check(Printer.opened==7,"Completed history allows auto probe");Store.job=new JSONObject();
-  Printer.fail=true;elapsed();PrinterStatus.refresh(context,false);check(Printer.opened==8&&Printer.closed==8&&!Store.busy&&PrinterStatus.media()==0,"Offline check closes and invalidates");Printer.fail=false;
-  for(int failure:new int[]{1,2}){Thread.failure=failure;elapsed();PrinterStatus.refresh(context,false);check(!Store.busy&&PrinterStatus.media()==0&&Store.message.contains("启动检测"),"Thread start failure releases busy");Thread.failure=0;PrinterStatus.refresh(context,true);check(PrinterStatus.media()==5012&&!Store.busy,"Retry after start failure");}
+  PrinterStatus.refresh(context,false);check(Printer.opened==1&&Printer.closed==1&&!Store.busy,"Initial probe releases channel");
+  PrinterStatus.demand(context);check(Printer.opened==1,"Demand reuses fresh status");
+  elapsed();PrinterStatus.refresh(context,false);check(Printer.opened==1&&PrinterStatus.media()==0,"Idle ticks never reconnect or extend stale media");check(PrinterStatus.discoveryMedia(context,false)==5012&&!PrinterStatus.ready(context,false),"Stale discovery is visible without claiming ready");
+  PrinterStatus.demand(context);check(Printer.opened==2&&PrinterStatus.media()==5012,"Actual demand refreshes stale status");
+  PrinterStatus.release(context);elapsed();PrinterStatus.demand(context);PrinterStatus.refresh(context,false);check(Printer.opened==2,"Explicit release survives demand and idle tick");
+  PrinterStatus.refresh(context,true);check(Printer.opened==3&&!PrinterStatus.released,"Manual detection resumes");
+  Store.busy=true;elapsed();PrinterStatus.demand(context);PrinterStatus.refresh(context,true);check(Printer.opened==3,"Detection cannot steal print lock");Store.busy=false;
+  Store.job=new JSONObject().put("token","synthetic").put("phase","uncertain").put("jobId",123);elapsed();PrinterStatus.refresh(context,false);check(Printer.opened==4&&Printer.jobCalls==1,"Unresolved job keeps read-only recovery");
+  Store.job=new JSONObject();Printer.fail=true;
+  for(int i=0;i<3;i++){elapsed();PrinterStatus.demand(context);int n=Printer.opened;PrinterStatus.demand(context);check(Printer.opened==n,"Failure backoff prevents immediate reconnect");}
+  check(Printer.opened==7&&Store.device.optBoolean("autoRetryPaused"),"Three failures pause automatic checks");elapsed();PrinterStatus.demand(context);check(Printer.opened==7,"Circuit stays paused after time passes");
+  Printer.fail=false;PrinterStatus.refresh(context,true);check(Printer.opened==8&&PrinterStatus.media()==5012&&!Store.device.optBoolean("autoRetryPaused"),"Manual successful detection resets circuit");
+  for(int failure:new int[]{1,2}){Thread.failure=failure;elapsed();PrinterStatus.demand(context);check(!Store.busy&&PrinterStatus.media()==0&&Store.message.contains("启动检测"),"Thread start failure releases busy");Thread.failure=0;PrinterStatus.refresh(context,true);check(PrinterStatus.media()==5012&&!Store.busy,"Retry after start failure");}
   Store.job=new JSONObject().put("token","auto").put("phase","held").put("jobId",123);Printer.jobState=5;
   PrinterStatus.refresh(context,true);check(Store.job.optString("phase").equals("held"),"Held original remains unresolved");
   Printer.jobState=9;PrinterStatus.refresh(context,true);check(Store.job.optString("phase").equals("done")&&PrintJobs.finished==1&&SharingService.resumes==1,"Original completion unlocks without print");

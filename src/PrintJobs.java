@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import org.json.*;
 
 final class PrintJobs {
+ static final int MAX_PAGES=27, MAX_REQUEST_BYTES=42_000_000;
  static String digest(String value)throws Exception{byte[] bytes=MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8"));StringBuilder b=new StringBuilder();for(byte v:bytes)b.append(String.format(Locale.ROOT,"%02x",v&255));return b.toString();}
  static JSONArray records(Context c){JSONArray a=Store.read(c,"web-queue.json").optJSONArray("items");return a==null?new JSONArray():a;}
  static void persist(Context c,JSONArray a)throws Exception{Store.write(c,"web-queue.json",new JSONObject().put("items",a));}
@@ -19,7 +20,7 @@ final class PrintJobs {
  }
  static JSONObject submit(Context context,String owner,String requestId,String payload)throws Exception{
   synchronized(Store.LOCK){
-   if(!requestId.matches("[a-zA-Z0-9-]{16,80}")||payload.length()>18000000)throw new IOException("打印请求无效");
+   if(!requestId.matches("[a-zA-Z0-9-]{16,80}")||payload.length()>PrintJobs.MAX_REQUEST_BYTES)throw new IOException("打印请求无效");
    JSONArray all=compact(context);String hash=digest(payload);int pending=0;
    for(int i=0;i<all.length();i++){JSONObject r=all.getJSONObject(i);if(owner.equals(r.optString("owner"))&&requestId.equals(r.optString("requestId"))){if(!hash.equals(r.optString("digest")))throw new IOException("请求内容已变化，请重新预览");return new JSONObject().put("ok",true).put("duplicate",true);}
     if(!Store.terminal(r))pending++;}
@@ -32,7 +33,7 @@ final class PrintJobs {
  static JSONObject prepare(Context context,String owner,String requestId,String payload)throws Exception{
   List<File> created=new ArrayList<>();try{
                     JSONArray pages=new JSONArray(payload),jobs=new JSONArray();
-                    if(pages.length()<1||pages.length()>12)throw new IOException("每次最多打印 12 张相纸");
+                    if(pages.length()<1||pages.length()>MAX_PAGES)throw new IOException("每次最多打印 27 张相纸");
                     String batch=UUID.randomUUID().toString();new File(context.getFilesDir(),"prints").mkdirs();
                     for(int i=0;i<pages.length();i++){
                         JSONObject options=pages.getJSONObject(i);int media=options.getInt("media");

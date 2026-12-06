@@ -22,6 +22,7 @@ class PrintService:
         self.released=False;self.airprint_splice=False;self.device={};self.queue=asyncio.Queue();self.io_lock=asyncio.Lock();self.lock=asyncio.Lock();self.history_lock=asyncio.Lock();self.paused=False;self.cancel_flags={};self.device_printer=None;self._active_job=None;self._batch_verified=False
         self._status_result = None
         self._locks=[];self._save_lock=threading.RLock()
+        self._status_attempted=False;self._status_failures=0;self._next_status_at=0
         self._acquire(self.data/'service.lock')
         if not simulate:
             identity=hashlib.sha256(re.sub('[^0-9a-f]','',str(address).lower()).encode()).hexdigest()[:24]
@@ -73,10 +74,15 @@ class PrintService:
                     and (active or str(self.device.get('state')) in ('20','30')))
     @staticmethod
     def _read_device(printer):
+        from .bluetooth_printer import paper_size, ribbon_remaining
         v=printer.get_prop('printer-state','printer-state-alerts','media-size','ribbon-info')
-        return dict(connected=True,state=str(v[0]),alert=v[1],alertMessage=describe_errors(v[1]),media=v[2]['media-size'],ribbon=v[3].get('ribbon-info',[0,0,-1])[2],checkedAt=int(time.time()*1000))
+        if not isinstance(v, list) or len(v)<2 or type(v[0]) not in (int,str) or not str(v[0]).strip() or not isinstance(v[1],str):
+            raise ValueError('打印机状态回包不完整，请重新检测')
+        return dict(connected=True,state=str(v[0]),alert=v[1],alertMessage=describe_errors(v[1]),
+                    media=paper_size(v[2] if len(v)>2 else None),
+                    ribbon=ribbon_remaining(v[3] if len(v)>3 else None),checkedAt=int(time.time()*1000))
     def _unavailable(self):
-        self.device={**self.device,'connected':False,'checkedAt':int(time.time()*1000),'error':'蓝牙暂不可用，稍后自动重连'}
+        self.device={**self.device,'connected':False,'checkedAt':int(time.time()*1000),'error':'蓝牙暂不可用，请检测打印机'}
     @staticmethod
     async def _device_call(function,*args):
         task=asyncio.create_task(asyncio.to_thread(function,*args))
@@ -89,13 +95,22 @@ class PrintService:
         if self.simulate:await self.status()
         self.worker=asyncio.create_task(self.work())
         self.monitor=asyncio.create_task(self.monitor_status()) if not self.simulate else None
+    async def refresh_status(self, *, manual=False):
+        """One demand shares a fresh cache; automatic failures stop after three attempts."""
+        if self.released or self.io_lock.locked():return
+        if not manual and (self._status_failures>=3 or time.monotonic()<self._next_status_at):return
+        recovery=any(j['phase']=='uncertain' and j.get('jobId') for j in self.jobs)
+        age=int(time.time()*1000)-self.device.get('checkedAt',0)
+        if not manual and not recovery and self.device.get('connected') and 0<=age<120000:return
+        if manual:self._status_failures=0
+        await self.status()
     async def monitor_status(self):
-        failures=0
         while True:
-            if not self.released and not self.io_lock.locked():
-                try:await self.status();failures=0
-                except Exception:failures=min(failures+1,4)
-            await asyncio.sleep(min(120,15*2**(failures-1)) if failures else 15 if any(j['phase']=='uncertain' for j in self.jobs) else 60)
+            # Startup discovery and unresolved jobs only. Idle has no Bluetooth heartbeat.
+            if not self._status_attempted or any(j['phase']=='uncertain' and j.get('jobId') for j in self.jobs):
+                try:await self.refresh_status()
+                except UserError:pass
+            await asyncio.sleep(15)
     async def stop(self,app):
         if getattr(self,'monitor',None):
             self.monitor.cancel()
@@ -158,11 +173,21 @@ class PrintService:
                     if 'alert' in record:job['deviceAtFailure']={k:record[k] for k in ('alert','ribbon')}
                     job['completedPages']=sum(p.get('phase')=='done' for p in job['pages']);self.save()
                 def telemetry(record):
-                    job['telemetry']={**job.get('telemetry',{}),**record}
+                    previous=job.get('telemetry',{})
+                    sample={**previous,**record}
+                    if record.get('stage')=='waiting':
+                        device=record.get('device',{})
+                        sheet=max(1,device.get('printing-page-number',0))
+                        if 'sheetStartedAt' not in previous or sheet!=previous.get('sheetNumber'):
+                            sample.update(sheetStartedAt=record['sampleAt'],sheetNumber=sheet)
+                        code=device.get('printer-sub-state')
+                        if code!=previous.get('device',{}).get('printer-sub-state') or sample['sheetStartedAt']!=previous.get('sheetStartedAt'):
+                            sample['stageStartedAt']=record['sampleAt']
+                    job['telemetry']=sample
                     if record.get('stage')=='transfer':
                         job['progress']=min(100,record['sentBytes']*100//max(1,record['totalBytes']))
                         job['message']=f"正在发送照片 · {job['progress']}%"
-                    else:job.update(progress=-1,message='照片已发送，等待打印机完成')
+                    else:job.update(progress=-1,message='打印中')
                     self.save()
                 try:ok=printer.print_photo(files,copies=page['copies'],sharpen=page['sharpen'],media_size=page['media'],log=lambda _:None,on_cancel=cancel.is_set,on_state=progress,on_progress=telemetry)
                 except Exception:
@@ -194,12 +219,13 @@ class PrintService:
             raise UserError('打印机正在执行其他操作，请稍后再检测')
         self.released=False
         self.device={**self.device,'released':False}
-        await self.status()
+        await self.refresh_status(manual=True)
     async def status(self):
         if self.released:return
         if self.simulate:self.device={'connected':True,'state':'30','alert':'::0','ribbon':-1,'media':5012,'checkedAt':int(time.time()*1000)};return
         if self.io_lock.locked():return
         async with self.io_lock:
+            self._status_attempted=True
             self._status_result = asyncio.get_running_loop().create_future()
             outcome = '打印机检测已中断，请重新检测'
             phase = 'connection'
@@ -223,9 +249,23 @@ class PrintService:
             try:
                 self.device=await self._device_call(read)
                 outcome = None
+                self._status_failures=0
+                self._next_status_at=time.monotonic()+(15 if any(j['phase']=='uncertain' for j in self.jobs) else 120)
             except Exception as error:
+                self._status_failures+=1
+                self._next_status_at=time.monotonic()+min(120,30*2**min(self._status_failures-1,2))
                 self._unavailable()
                 if isinstance(error,PrinterResponseError):self.device['error']=str(error)
+                elif isinstance(error,TimeoutError):
+                    detail=str(error)
+                    if getattr(error, 'bluetooth_phase', None) == 'open RFCOMM channel':
+                        self.device['error']='已找到打印机，但打开蓝牙打印通道超时。请在系统蓝牙设置中重新配对这台打印机，再点“检测打印机”。'
+                    elif 'phase=handshake' in detail:self.device['error']='蓝牙通道已建立，但打印机未完成握手；请关闭其他设备的打印连接，必要时将打印机断电重启后再检测'
+                    elif 'phase=connection' in detail or detail=='Bluetooth connection timeout':self.device['error']='蓝牙连接超时，请检查打印机电源、距离及系统配对状态'
+                    else:self.device['error']='打印机状态读取超时，请稍后重新检测'
+                if self._status_failures>=3:
+                    self.device['autoRetryPaused']=True
+                    self.device['error']+='；自动检测已暂停，请检查后点击“检测打印机”'
                 outcome = self.device['error']
                 phase = getattr(error, 'bluetooth_phase', phase)
                 _log.warning('Printer status failed: at_ms=%d phase=%s error=%s',
@@ -241,6 +281,7 @@ class PrintService:
         pages=job.get('pages',[])
         if type(index) is int and 0<=index<len(pages):
             result['previewPage']={k:pages[index][k] for k in ('file','media','orientation') if k in pages[index]}
+            result['copies']=pages[index].get('copies',1)
         if job.get('filesCleared'):
             result.pop('file',None);result.pop('previewPage',None);result['filesCleared']=True
         result['canReprint']=not job.get('filesCleared') and job.get('phase')=='done' and bool(job.get('pages'))
@@ -248,7 +289,7 @@ class PrintService:
         return result
     async def submit(self,session,body,*,prepared_files=None):
         key=body['requestId'];pages=body['pages']
-        if not isinstance(key,str) or not re.fullmatch('[A-Za-z0-9-]{16,80}',key) or not isinstance(pages,list) or not 1<=len(pages)<=12:raise UserError('打印参数无效')
+        if not isinstance(key,str) or not re.fullmatch('[A-Za-z0-9-]{16,80}',key) or not isinstance(pages,list) or not 1<=len(pages)<=27:raise UserError('打印参数无效')
         digest=hashlib.sha256(json.dumps(pages,sort_keys=True).encode()).hexdigest()
         async with self.lock:
             if self.released:raise UserError('蓝牙已释放，请先连接此设备')

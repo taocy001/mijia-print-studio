@@ -10,7 +10,7 @@ window.PhotoWorks=(()=>{
  const valid=id=>id==='polaroid'||PhotoFlow.basics.some(t=>t.id===id)||TEMPLATE_CATALOG.some(t=>t.id===id);
  const slots=id=>PhotoFlow.basics.find(t=>t.id===id)?.slots||BoothTemplates.get(id)?.slots||1;
  const split=()=>family()&&state.media===5014;
- const templateFor=p=>{const id=p?.work?.template||(!p?state.emptyPhotoWork?.template:null)||'single';return split()&&slots(id)>1?'single':id;};
+ const templateFor=p=>{const id=p?.work?.template||(!state.photos.length&&state.active===0?state.emptyPhotoWork?.template:null)||'single';return split()&&slots(id)>1?'single':id;};
  const currentId=()=>templateFor(owner());
  const capacity=(id=currentId())=>split()?1:slots(id);
  const multiple=()=>family()&&!split()&&slots(currentId())>1;
@@ -34,7 +34,12 @@ window.PhotoWorks=(()=>{
   try{splitIndices().forEach((index,half)=>{state.active=index;activate();callback(state.photos[index],half);});}
   finally{state.active=original;activate();focused=focus;Object.assign(state,view);}
  }
- function paintSplit(ctx,w,h){eachHalf((p,half)=>{if(!p&&splitPrintIndices)return;inPanel(ctx,half,p,(pw,ph)=>drawPanel(ctx,0,0,pw,ph,[p]));});}
+ function paintSplit(ctx,w,h){
+  eachHalf((p,half)=>inPanel(ctx,half,p,(pw,ph)=>{
+   if(p||(!state.photos.length&&half===0))drawPanel(ctx,0,0,pw,ph,[p]);
+   else if(collectingPhotoFrames)emptyPhotoFrames.push(PhotoWindows.mapFrame({x:0,y:0,w:pw,h:ph},photoFrameTransform));
+  }));
+ }
  function paintSplitLayers(ctx,w,h,mode){eachHalf((p,half)=>{if(p)inPanel(ctx,half,p,(pw,ph)=>LayerEditor.paint(ctx,pw,ph,p.work.layers,mode));});}
 
 
@@ -93,11 +98,27 @@ window.PhotoWorks=(()=>{
  function owners(){if(!emptyHolder||emptyHolder.draft!==state){const draft=state;emptyHolder={draft,get work(){return draft.emptyPhotoWork;},set work(v){draft.emptyPhotoWork=v;}};}const p=owner()||emptyHolder;let all=histories.get(p);if(!all){const draft=state;all={layout:{draft,sceneKey:'work-layout',get photoLayoutState(){return snapshot(p);},set photoLayoutState(v){restore(p,v);}},effect:{draft,sceneKey:'work-effect',get effectState(){return snapshot(p);},set effectState(v){restore(p,v);},diffEffects:(a,b)=>[a,b]},layers:{draft,sceneKey:'work-layers',get overlays(){return p.work.layers;},set overlays(v){p.work.layers=v;}}};histories.set(p,all);}return all;}
  function historyOwner(){return owners().layout;}
  function historyPhotos(){return family()?[owner(),...(owner()?[...pool(owner()).values()].filter(owns):[])].filter(Boolean):[];}
- function added(list,previous){for(let i=0;i<list.length;i++)ensurePhoto(list[i],!previous&&!state.photos.slice(0,-list.length).length&&i===0?clone(state.emptyPhotoWork):undefined);}
+ function prepareAddition(p,first){
+  initialize();
+  ensurePhoto(p,first?clone(state.emptyPhotoWork):undefined);
+ }
+ function resetEmptyWork(){
+  state.emptyPhotoWork=makeWork();
+  if(family())Object.assign(state,{fit:defaults.fit,border:defaults.border,filter:defaults.filter});
+  window.TemplateStudio?.setGroup('all');
+  emptyHolder=null;
+  focused=null;
+ }
  function missing(index=state.active){const p=state.photos[index],id=p?.work?.template||currentId();if(split())return p?0:1;return Math.max(0,capacity(id)-(state.photos.length-index));}
  function hasPendingFaceCrop(){if(!family())return false;return state.photos.some((p,i)=>{const n=capacity(templateFor(p));return n===1?!!p.facePending:state.photos.slice(i,i+n).some(source=>!!(p.work?.slots?.[source.photoId]?.facePending??source.facePending));});}
  function renderAt(index){state.active=index;focused=null;activate();}
- function candidateIndices(){initialize();const all=state.photos.map((p,i)=>i),templates=all.filter(i=>templateFor(state.photos[i])!=='single');return templates.length?templates:all;}
+ function candidateIndices(){
+  initialize();
+  const all=state.photos.map((p,i)=>i);
+  if(split())return all;
+  const templates=all.filter(i=>templateFor(state.photos[i])!=='single');
+  return templates.length?templates:all;
+ }
  function printableIndices(){return candidateIndices().filter(i=>!missing(i));}
  function selectPrintIndices(requested){const allowed=candidateIndices();return requested===undefined?printableIndices():[...new Set(requested)].filter(i=>allowed.includes(i));}
  function openBatch(){
@@ -107,6 +128,6 @@ window.PhotoWorks=(()=>{
  }
  const name=id=>PhotoFlow.basics.find(t=>t.id===id)?.name||(id==='polaroid'?'拍立得':TEMPLATE_CATALOG.find(t=>t.id===id)?.names.zh)||'单张';
  document.addEventListener('click',e=>{if(e.target.closest('#choosePrintWorks'))openBatch();});
- return {split,canonical,splitHorizontal,panelSize,templateFor,splitSpace,splitIndices,paintSplit,paintSplitLayers,setSplitPrintIndices:value=>{splitPrintIndices=value;},initialize,enabled:family,owner,active,work,saveCurrent,activate,select,selectSlot,apply,indices,photos,currentId,capacity,multiple,owns,historyOwner,historyPhotos,effectOwner:()=>owners().effect,layersOwner:()=>owners().layers,added,missing,hasPendingFaceCrop,renderAt,candidateIndices,selectPrintIndices,printableIndices,openBatch,name,signature:()=>JSON.stringify([owner()?.photoId,work()]),focus:()=>focused,restoreFocus:v=>{focused=v;}};
+ return {split,canonical,splitHorizontal,panelSize,templateFor,splitSpace,splitIndices,paintSplit,paintSplitLayers,setSplitPrintIndices:value=>{splitPrintIndices=value;},initialize,enabled:family,owner,active,work,saveCurrent,activate,select,selectSlot,apply,indices,photos,currentId,capacity,multiple,owns,historyOwner,historyPhotos,effectOwner:()=>owners().effect,layersOwner:()=>owners().layers,prepareAddition,resetEmptyWork,missing,hasPendingFaceCrop,renderAt,candidateIndices,selectPrintIndices,printableIndices,openBatch,name,signature:()=>JSON.stringify([owner()?.photoId,work()]),focus:()=>focused,restoreFocus:v=>{focused=v;}};
 })();
 PhotoWorks.initialize();

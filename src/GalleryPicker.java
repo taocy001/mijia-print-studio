@@ -27,8 +27,9 @@ final class GalleryPicker extends Dialog {
     private final ArrayList<Uri> photos=new ArrayList<>();
     private final LinkedHashSet<Uri> selected=new LinkedHashSet<>();
     private final Set<Uri> pending=new HashSet<>();
-    private final LruCache<Uri,Bitmap> thumbnails=new LruCache<Uri,Bitmap>(8*1024*1024){@Override protected int sizeOf(Uri u,Bitmap b){return b.getAllocationByteCount();}};
-    private final GridView grid;
+    private final LruCache<Uri,Bitmap> thumbnails=new LruCache<Uri,Bitmap>(16*1024*1024){@Override protected int sizeOf(Uri u,Bitmap b){return b.getAllocationByteCount();}};
+    private final Map<Uri,Integer> thumbnailSizes=new HashMap<>();
+    private final ZoomGrid grid;
     private final BaseAdapter adapter;
     private final Button done,system,access;
     private final TextView status;
@@ -52,14 +53,14 @@ final class GalleryPicker extends Dialog {
         system=button("系统相册");header.addView(system);Button cancel=button("取消");header.addView(cancel);root.addView(header);
         status=new TextView(a);status.setTextColor(ink);status.setTextSize(13);status.setPadding(0,dp(4),0,dp(8));root.addView(status);
         access=button("显示相册照片");root.addView(access,new LinearLayout.LayoutParams(-1,dp(44)));
-        grid=new GridView(a);grid.setNumColumns(a.getResources().getConfiguration().screenWidthDp>=600?6:3);grid.setHorizontalSpacing(dp(4));grid.setVerticalSpacing(dp(4));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);
+        grid=new ZoomGrid();grid.setNumColumns(a.getResources().getConfiguration().screenWidthDp>=600?6:3);grid.setHorizontalSpacing(dp(4));grid.setVerticalSpacing(dp(4));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);
         adapter=new BaseAdapter(){
             public int getCount(){return photos.size()+1;}public Object getItem(int p){return p==0?null:photos.get(p-1);}public long getItemId(int p){return p;}
             public View getView(int position,View old,android.view.ViewGroup parent){
                 Cell cell=old instanceof Cell?(Cell)old:new Cell();Uri uri=position==0?null:photos.get(position-1);cell.uri=uri;
-                cell.image.setImageDrawable(null);cell.label.setText("");cell.label.setVisibility(View.GONE);cell.setBackgroundColor(tile);
+                cell.image.setScaleType(grid.getNumColumns()==1?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);cell.image.setImageDrawable(null);cell.label.setText("");cell.label.setVisibility(View.GONE);cell.setBackgroundColor(tile);
                 if(uri==null){cell.image.setImageDrawable(new CameraIcon());cell.label.setText("拍照");cell.label.setVisibility(View.VISIBLE);cell.setContentDescription("拍照");cell.setAlpha(selected.isEmpty()?1f:.45f);}
-                else{cell.setAlpha(1f);Bitmap cached=thumbnails.get(uri);if(cached!=null)cell.image.setImageBitmap(cached);else thumbnail(uri);int order=new ArrayList<>(selected).indexOf(uri);cell.label.setText(order>=0?String.valueOf(order+1):"○");cell.label.setVisibility(View.VISIBLE);cell.setContentDescription("照片 "+position+(order>=0?"，已选择 "+(order+1):"，未选择"));}
+                else{cell.setAlpha(1f);Bitmap cached=thumbnails.get(uri);if(cached!=null)cell.image.setImageBitmap(cached);if(cached==null||thumbnailSizes.getOrDefault(uri,0)<thumbnailSize())thumbnail(uri);int order=new ArrayList<>(selected).indexOf(uri);cell.label.setText(order>=0?String.valueOf(order+1):"○");cell.label.setVisibility(View.VISIBLE);cell.setContentDescription("照片 "+position+(order>=0?"，已选择 "+(order+1):"，未选择"));}
                 cell.label.setBackgroundColor(uri==null?Color.TRANSPARENT:selected.contains(uri)?Color.rgb(166,125,36):0x66000000);cell.label.setTextColor(uri==null?ink:Color.WHITE);return cell;
             }
         };
@@ -80,8 +81,8 @@ final class GalleryPicker extends Dialog {
     private Button button(String text){Button b=new Button(activity);b.setText(text);b.setTextColor(ink);b.setAllCaps(false);b.setMinHeight(dp(44));return b;}
     private int dp(int n){return Math.round(n*activity.getResources().getDisplayMetrics().density);}
     @Override public void show(){super.show();Window w=getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.BOTTOM);w.setLayout(-1,(int)(activity.getWindowManager().getCurrentWindowMetrics().getBounds().height()*.82));}refresh();}
-    void resized(){if(closed)return;grid.setNumColumns(activity.getResources().getConfiguration().screenWidthDp>=600?6:3);Window w=getWindow();if(w!=null)w.setLayout(-1,(int)(activity.getWindowManager().getCurrentWindowMetrics().getBounds().height()*.82));}
-    void refresh(){if(closed)return;generation++;if(querySignal!=null)querySignal.cancel();photos.clear();if(!canRead(activity))selected.clear();cancelThumbnails();thumbnails.evictAll();pending.clear();loading=false;more=true;offset=0;validateSelection();update();adapter.notifyDataSetChanged();loadMore();}
+    void resized(){if(closed)return;Window w=getWindow();if(w!=null)w.setLayout(-1,(int)(activity.getWindowManager().getCurrentWindowMetrics().getBounds().height()*.82));grid.requestLayout();}
+    void refresh(){if(closed)return;generation++;if(querySignal!=null)querySignal.cancel();photos.clear();if(!canRead(activity))selected.clear();cancelThumbnails();thumbnails.evictAll();thumbnailSizes.clear();pending.clear();loading=false;more=true;offset=0;validateSelection();update();adapter.notifyDataSetChanged();loadMore();}
     private void validateSelection(){
         validating=!selected.isEmpty();if(!validating)return;int token=generation;ArrayList<Uri> snapshot=new ArrayList<>(selected);
         worker.execute(()->{ArrayList<Uri> unavailable=new ArrayList<>();for(Uri uri:snapshot){try(android.content.res.AssetFileDescriptor fd=activity.getContentResolver().openAssetFileDescriptor(uri,"r")){if(fd==null)unavailable.add(uri);}catch(Exception e){unavailable.add(uri);}}
@@ -98,16 +99,61 @@ final class GalleryPicker extends Dialog {
             final String message=error;main.post(()->{if(closed||token!=generation)return;loading=false;offset+=found.size();more=found.size()==PAGE;photos.addAll(found);adapter.notifyDataSetChanged();if(message!=null){more=false;status.setText(message);}else if(photos.isEmpty())status.setText("暂无可访问的照片，可以拍照或使用系统相册。");});
         });
     }
+    private int thumbnailSize(){int width=Math.max(1,grid.getWidth())/Math.max(1,grid.getNumColumns());return width>512?1024:width>256?512:256;}
     private void thumbnail(Uri uri){
-        if(closed||!pending.add(uri))return;int token=generation;CancellationSignal signal=new CancellationSignal();thumbnailSignals.add(signal);
-        worker.execute(()->{Bitmap bitmap=null;try{bitmap=activity.getContentResolver().loadThumbnail(uri,new Size(256,256),signal);}catch(Exception|OutOfMemoryError ignored){}finally{thumbnailSignals.remove(signal);}final Bitmap result=bitmap;
-            main.post(()->{if(closed||token!=generation){if(result!=null)result.recycle();return;}pending.remove(uri);if(result!=null){thumbnails.put(uri,result);for(int i=0;i<grid.getChildCount();i++){Cell cell=(Cell)grid.getChildAt(i);if(uri.equals(cell.uri))cell.image.setImageBitmap(result);}}});
+        if(closed||!pending.add(uri))return;int token=generation,size=thumbnailSize();CancellationSignal signal=new CancellationSignal();thumbnailSignals.add(signal);
+        worker.execute(()->{Bitmap bitmap=null;try{bitmap=activity.getContentResolver().loadThumbnail(uri,new Size(size,size),signal);}catch(Exception|OutOfMemoryError ignored){}finally{thumbnailSignals.remove(signal);}final Bitmap result=bitmap;
+            main.post(()->{if(closed||token!=generation){if(result!=null)result.recycle();return;}pending.remove(uri);if(result!=null){thumbnails.put(uri,result);thumbnailSizes.put(uri,size);boolean visible=false;for(int i=0;i<grid.getChildCount();i++){Cell cell=(Cell)grid.getChildAt(i);if(uri.equals(cell.uri)){cell.image.setImageBitmap(result);visible=true;}}if(visible&&size<thumbnailSize())thumbnail(uri);}});
         });
+    }
+    private final class ZoomGrid extends GridView {
+        final ScaleGestureDetector detector;
+        boolean pinchSequence,pinchCancelled;
+        float cellSize;
+        int anchor=INVALID_POSITION;
+        float anchorFraction;
+        ZoomGrid(){
+            super(activity);
+            detector=new ScaleGestureDetector(activity,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+                @Override public boolean onScaleBegin(ScaleGestureDetector d){
+                    cellSize=(getWidth()-dp(4)*(getNumColumns()-1))/(float)Math.max(1,getNumColumns());
+                    anchor=pointToPosition((int)d.getFocusX(),(int)d.getFocusY());
+                    if(anchor==INVALID_POSITION)anchor=getFirstVisiblePosition();
+                    View child=getChildAt(anchor-getFirstVisiblePosition());
+                    anchorFraction=child==null?0:Math.max(0,Math.min(1,(d.getFocusY()-child.getTop())/Math.max(1,child.getHeight())));
+                    return true;
+                }
+                @Override public boolean onScale(ScaleGestureDetector d){
+                    cellSize=Math.max(dp(44),Math.min(getWidth(),cellSize*d.getScaleFactor()));
+                    int columns=Math.max(1,Math.min(Math.max(1,(getWidth()+dp(4))/(dp(44)+dp(4))),Math.round((getWidth()+dp(4))/(cellSize+dp(4)))));
+                    if(columns!=getNumColumns()){
+                        setNumColumns(columns);adapter.notifyDataSetChanged();
+                        int size=(getWidth()-dp(4)*(columns-1))/columns;
+                        if(columns==1)size=Math.min(size,getHeight());
+                        setSelectionFromTop(Math.max(0,anchor),(int)(d.getFocusY()-anchorFraction*size));
+                    }
+                    return true;
+                }
+            });
+            detector.setQuickScaleEnabled(false);
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent event){
+            if(event.getActionMasked()==MotionEvent.ACTION_DOWN){pinchSequence=false;pinchCancelled=false;}
+            if(event.getPointerCount()>1&&!pinchSequence){
+                pinchSequence=true;MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
+            }
+            if(event.getPointerCount()>2&&!pinchCancelled){
+                pinchCancelled=true;MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);detector.onTouchEvent(cancel);cancel.recycle();
+            }
+            if(!pinchCancelled)detector.onTouchEvent(event);
+            if(pinchSequence){if(event.getActionMasked()==MotionEvent.ACTION_UP||event.getActionMasked()==MotionEvent.ACTION_CANCEL)pinchSequence=false;return true;}
+            return super.dispatchTouchEvent(event);
+        }
     }
     private final class Cell extends FrameLayout {
         Uri uri;final ImageView image;final TextView label;
         Cell(){super(activity);image=new ImageView(activity);image.setScaleType(ImageView.ScaleType.CENTER_CROP);addView(image,new FrameLayout.LayoutParams(-1,-1));label=new TextView(activity);label.setTextSize(15);label.setGravity(Gravity.CENTER);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(48),dp(32),Gravity.BOTTOM|Gravity.RIGHT);addView(label,lp);}
-        @Override protected void onMeasure(int width,int height){super.onMeasure(width,View.MeasureSpec.makeMeasureSpec(View.MeasureSpec.getSize(width),View.MeasureSpec.EXACTLY));}
+        @Override protected void onMeasure(int width,int height){int size=View.MeasureSpec.getSize(width);if(grid.getNumColumns()==1&&grid.getHeight()>0)size=Math.min(size,grid.getHeight());super.onMeasure(width,View.MeasureSpec.makeMeasureSpec(size,View.MeasureSpec.EXACTLY));}
     }
     private final class CameraIcon extends Drawable {
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);

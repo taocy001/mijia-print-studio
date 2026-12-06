@@ -6,7 +6,7 @@ window.TypeNavigation=(()=>{
  tabs.innerHTML=types.map(([id,name])=>`<button type="button" data-print-type="${id}" aria-pressed="false">${name}</button>`).join('');
  const trigger=document.createElement('button');trigger.id='typeMenuBtn';trigger.type='button';trigger.setAttribute('aria-haspopup','true');trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls','typeTabs');$('paperBtn').before(trigger);$('paperBtn').hidden=true;tabs.hidden=true;document.body.append(tabs);
  function closeTypes(){tabs.hidden=true;trigger.setAttribute('aria-expanded','false');}
- trigger.onclick=()=>{if(!tabs.hidden){closeTypes();return;}EffectBrowser.exit(false);closeSheet();const r=trigger.getBoundingClientRect();tabs.style.top=Math.max(8,Math.min(r.bottom+6,innerHeight-180))+'px';tabs.style.left=Math.max(8,Math.min(r.left+r.width/2-140,innerWidth-288))+'px';tabs.hidden=false;trigger.setAttribute('aria-expanded','true');};
+ trigger.onclick=()=>{if(!tabs.hidden){closeTypes();return;}EffectBrowser.exit(false);closeSheet();const r=trigger.getBoundingClientRect();tabs.style.top=Math.max(8,Math.min(r.bottom+6,innerHeight-180))+'px';tabs.style.left=`clamp(calc(8px + var(--safe-left)), ${Math.max(8,Math.min(r.left+r.width/2-140,innerWidth-288))}px, calc(100vw - 288px - var(--safe-right)))`;tabs.hidden=false;trigger.setAttribute('aria-expanded','true');};
  document.addEventListener('pointerdown',e=>{if(!tabs.contains(e.target)&&!trigger.contains(e.target))closeTypes();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!tabs.hidden){e.preventDefault();closeTypes();trigger.focus();}});
  window.addEventListener('resize',closeTypes);window.addEventListener('blur',closeTypes);
@@ -42,7 +42,7 @@ window.TypeNavigation=(()=>{
   const body=$('sheetBody'),rule=routes[scope.key],selected=new Set();
   for(const node of body.querySelectorAll(rule[2])){let top=node;while(top.parentElement!==body)top=top.parentElement;selected.add(top);}
   for(const child of body.children)child.hidden=!selected.has(child);
-  if(!selected.size){const hint=document.createElement('p');hint.className='hint';hint.textContent=state.mode==='calendar'&&state.media===5014?'拼接相纸固定为上下两个月。':'当前相纸采用固定版式，无需调整。';body.append(hint);}
+  if(!selected.size){const hint=document.createElement('p');hint.className='hint';hint.textContent=state.mode==='calendar'&&state.media===5014?'拼接相纸固定为上下两个月。':'当前相纸采用固定版式。';body.append(hint);}
   $('sheetTitle').textContent=rule[0];
   for(const b of tools.children)b.setAttribute('aria-pressed',String(b.dataset.typeTool===scope.key));
  }
@@ -73,12 +73,12 @@ window.TypeNavigation=(()=>{
   if(type!==lastFamily){lastFamily=type;scope=null;}
   const keys=menus[type]||[],next=keys.join('|');
   if(signature!==next){tools.innerHTML=keys.map(key=>`<button type="button" data-type-tool="${key}" aria-pressed="false">${icon(routes[key][1])}<span>${routes[key][0]}</span></button>`).join('');signature=next;}
-  for(const b of tools.children){const key=b.dataset.typeTool;b.disabled=key==='tone'?$('filterBtn').disabled:['content','text','emoji','decoration'].includes(key)?!previewReady():key==='background'?!active():key==='page'&&['id','card','idcard'].includes(type)&&state.media!==5012;}
+  for(const b of tools.children){const key=b.dataset.typeTool;b.disabled=key==='tone'?$('filterBtn').disabled:['content','text','emoji','decoration'].includes(key)?!previewReady():key==='background'?!active():key==='page'&&['id','card','idcard'].includes(type)&&state.media!==5012&&!window.PlayCards?.active();}
   if(state.mode==='polaroid')$('templateBtn').disabled=false;
   $('addTextQuick').querySelector('span:last-child').textContent=state.mode==='polaroid'?'题字':'文字';markTools();
  }
  for(const [id,run] of [['addTextQuick',()=>{openLegacyText();const b=document.createElement('button');b.className='full-button secondary-button';b.textContent='自由文字与表情';b.onclick=()=>LayerEditor.openHome('layers');$('sheetBody').append(b);}]])$(id).addEventListener('click',e=>{if(state.mode!=='polaroid')return;e.stopImmediatePropagation();EffectBrowser.exit(false);run();},true);
- const menu=$('menuBtn').onclick;$('menuBtn').onclick=()=>{closeTypes();menu();$('menuWorkType')?.remove();$('sheetBody').insertAdjacentHTML('afterbegin',`<button class="menu-row" id="menuPaper">${icon('layout')}<span>相纸与方向 · ${esc(PAPER[state.media][0])}</span>${icon('chevron')}</button>`);$('menuPaper').onclick=()=>$('paperBtn').click();};
+ const menu=$('menuBtn').onclick;$('menuBtn').onclick=()=>{closeTypes();menu();$('menuWorkType')?.remove();{if(detectedPaper()===5012){const b=document.createElement('button');b.id='menuAirprint';b.className='menu-row';const label=()=>{b.innerHTML=icon('printer')+'<span>AirPrint 排版 · '+(native.airprintSplice?'四寸拼接':'完整六寸')+'</span>'+icon('chevron');};label();b.onclick=async()=>{await deviceAction(b,'airprintLayout',!native.airprintSplice);b.disabled=false;label();};$('sheetBody').append(b);}return;}};
  new MutationObserver(()=>{if($('sheet').hidden||sheetKind!=='layout')scope=null;markTools();}).observe($('sheet'),{attributes:true,attributeFilter:['hidden','data-kind']});
  new MutationObserver(markTools).observe($('sheetTitle'),{childList:true,subtree:true,characterData:true});
  refresh();return {refresh,choose};

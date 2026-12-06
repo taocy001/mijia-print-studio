@@ -26,7 +26,7 @@
 | ONNX Runtime | [MIT及附带声明](https://github.com/microsoft/onnxruntime) |
 | pypdf | [BSD-3-Clause](https://github.com/py-pdf/pypdf) |
 
-系统 IOBluetooth、CoreGraphics/CUPS 不随仓库分发。测试人像是NASA公共领域图片，来源见 `tests/fixtures/faces/SOURCES.txt`，不作为App素材打包；其他打印测试夹具由代码生成。
+系统 IOBluetooth、CoreGraphics/CUPS 不随仓库分发。测试与 README 截图使用 NASA 公共领域人像，来源见 `tests/fixtures/faces/SOURCES.txt`，该照片不随 APK 分发；其他打印测试夹具由代码生成。
 
 Windows额外依赖仅通过 `desktop/requirements-windows.txt` 安装，不复制进Android或Mac运行环境：
 

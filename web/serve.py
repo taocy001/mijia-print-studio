@@ -15,10 +15,13 @@ from printing.service import PrintService,atomic
 ROOT=Path(__file__).resolve().parents[1]
 HEADERS={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'"}
 
+MAX_PRINT_REQUEST = 42_000_000
+
 class Studio:
     def __init__(self,data=None,simulate=False,address=None,*,core=None,lan=False,airprint=False,name=None):
         self.core=core or PrintService(data,simulate,address)
         self.owns_core=core is None
+        self.image_lock=asyncio.Lock()
         self.lan=lan;self.airprint=airprint;self.address_cache=[];self.address_checked=0
         self.data=self.core.data;self.simulate=self.core.simulate;self.models=ModelStore();self.name=name or sharing_name(self.data)
         try:self.owners=json.loads((self.data/'web-owners.json').read_text())
@@ -119,18 +122,19 @@ class Studio:
                 if r.path not in session['files']:raise web.HTTPNotFound()
                 return web.FileResponse(self.data/r.path[9:])
             name=r.path.lstrip('/') or 'index.html';path=ROOT/'assets'/name
-            if not (re.fullmatch(r'[a-z0-9-]+\.(js|css|html)',name) or name in ('sample.svg','booth-mascots.webp') or re.fullmatch(r'emoji/[a-f0-9-]+\.svg',name) or name in ('fonts/MaShanZheng-Regular.ttf','fonts/ZCOOLKuaiLe-Regular.ttf')) or not path.is_file():raise web.HTTPNotFound()
-            return web.FileResponse(path,headers={'Content-Type':'image/webp'} if name=='booth-mascots.webp' else None)
+            if not (re.fullmatch(r'[a-z0-9-]+\.(js|css|html)',name) or name in ('sample.svg','booth-mascots.webp') or re.fullmatch(r'decks/[a-z]+/(?:[0-4][0-9]|5[0-3]|thumbs)\.webp',name) or re.fullmatch(r'emoji/[a-f0-9-]+\.svg',name) or name in ('fonts/MaShanZheng-Regular.ttf','fonts/ZCOOLKuaiLe-Regular.ttf')) or not path.is_file():raise web.HTTPNotFound()
+            return web.FileResponse(path,headers={'Content-Type':'image/webp'} if name.endswith('.webp') else None)
         if r.path=='/api/upload':
             data=await r.read()
             if session['bytes']+len(data)>120*1024*1024 or session['uploads']>=60:raise UserError('照片已达本次会话上限')
-            async with self.core.io_lock:image=await asyncio.to_thread(decode,data)
+            async with self.image_lock:image=await asyncio.to_thread(decode,data)
             name='photos/'+str(uuid.uuid4())+'.jpg';path=self.data/name;path.parent.mkdir(exist_ok=True);await asyncio.to_thread(image.save,path,'JPEG',quality=97);src='/private/'+name;session['files'].add(src);session['bytes']+=len(data);session['uploads']+=1;self.remember(session)
             faces=await asyncio.to_thread(detect_faces,image)
             return web.json_response(dict(src=src,width=image.width,height=image.height,faces=faces))
-        if (r.content_length or 0)>(18000000 if r.path=='/api/print' else 4096):raise web.HTTPRequestEntityTooLarge(max_size=18000000,actual_size=r.content_length)
+        if (r.content_length or 0)>(MAX_PRINT_REQUEST if r.path=='/api/print' else 4096):raise web.HTTPRequestEntityTooLarge(max_size=MAX_PRINT_REQUEST,actual_size=r.content_length)
+        if r.path=='/api/print':r=r.clone(client_max_size=MAX_PRINT_REQUEST+1)
         raw=await r.read()
-        if len(raw)>(18000000 if r.path=='/api/print' else 4096):raise UserError('请求过大')
+        if len(raw)>(MAX_PRINT_REQUEST if r.path=='/api/print' else 4096):raise UserError('请求过大')
         body=json.loads(raw)
         if r.path=='/api/admin/pairing/reset':
             token=r.cookies.get('liuying');self.pairings.reset(token)

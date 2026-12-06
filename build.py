@@ -28,7 +28,10 @@ def selected_libraries(names, abi=None):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--abi',choices=ABIS,help='Build for one architecture; default includes all four')
+    parser.add_argument('--release-keystore',type=Path,help='Sign a non-debuggable APK with a release key (LIUYING_KEYSTORE_PASSWORD)')
     args=parser.parse_args(argv)
+    if args.release_keystore and (not args.release_keystore.is_file() or not os.environ.get('LIUYING_KEYSTORE_PASSWORD')):
+        parser.error('Release signing requires a keystore and LIUYING_KEYSTORE_PASSWORD')
     staged_assets=stage_assets(ROOT,BUILD/'assets')
     for name in ('classes','dex','generated','onnxruntime'):
         shutil.rmtree(BUILD/name,ignore_errors=True)
@@ -44,16 +47,22 @@ def main(argv=None):
         for name in selected_libraries(archive.namelist(),args.abi):archive.extract(name,runtime)
     runtime_jar=runtime/'classes.jar'
     run(TOOLS/'aapt2','compile','--dir',ROOT/'res','-o',BUILD/'resources.zip')
-    run(TOOLS/'aapt2','link','-I',ANDROID,'--manifest',ROOT/'AndroidManifest.xml','-A',staged_assets,'--java',BUILD/'generated','-o',BUILD/'unsigned.apk',BUILD/'resources.zip')
+    debug_flags=[] if args.release_keystore else ['--debug-mode']
+    run(TOOLS/'aapt2','link',*debug_flags,'-I',ANDROID,'--manifest',ROOT/'AndroidManifest.xml','-A',staged_assets,'--java',BUILD/'generated','-o',BUILD/'unsigned.apk',BUILD/'resources.zip')
     run(JDK/'bin/javac','-source','8','-target','8','-classpath',str(ANDROID)+os.pathsep+str(runtime_jar),'-d',BUILD/'classes',*sorted((ROOT/'src').glob('*.java')),*sorted((BUILD/'generated').rglob('*.java')))
     run(TOOLS/'d8','--lib',ANDROID,'--min-api','31','--output',BUILD/'dex',*sorted((BUILD/'classes').rglob('*.class')),runtime_jar)
     with zipfile.ZipFile(BUILD/'unsigned.apk','a') as z:
         for dex in (BUILD/'dex').glob('*.dex'):z.write(dex,dex.name)
         for library in (runtime/'jni').rglob('*.so'):z.write(library,'lib/'+str(library.relative_to(runtime/'jni')),compress_type=zipfile.ZIP_DEFLATED)
     run(TOOLS/'zipalign','-f','4',BUILD/'unsigned.apk',BUILD/'aligned.apk')
-    key=BUILD/'debug.keystore'
-    if not key.exists():run(JDK/'bin/keytool','-genkeypair','-keystore',key,'-storepass','android','-keypass','android','-alias','androiddebugkey','-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=Liuying Local App')
-    run(TOOLS/'apksigner','sign','--ks',key,'--ks-pass','pass:android','--out',BUILD/'liuying-studio.apk',BUILD/'aligned.apk')
-    run(TOOLS/'apksigner','verify',BUILD/'liuying-studio.apk')
-    print(BUILD/'liuying-studio.apk')
+    if args.release_keystore:
+        key,password=args.release_keystore,'env:LIUYING_KEYSTORE_PASSWORD'
+        output=BUILD/'liuying-studio-release.apk'
+    else:
+        key,password=BUILD/'debug.keystore','pass:android'
+        if not key.exists():run(JDK/'bin/keytool','-genkeypair','-keystore',key,'-storepass','android','-keypass','android','-alias','androiddebugkey','-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=Liuying Local App')
+        output=BUILD/'liuying-studio.apk'
+    run(TOOLS/'apksigner','sign','--ks',key,'--ks-pass',password,'--out',output,BUILD/'aligned.apk')
+    run(TOOLS/'apksigner','verify',output)
+    print(output)
 if __name__=='__main__':main()

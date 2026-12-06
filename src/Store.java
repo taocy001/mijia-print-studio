@@ -51,7 +51,7 @@ final class Store {
             JSONObject copy=new JSONObject(job.toString());
             if(old!=null)for(int i=0;i<old.length();i++){JSONObject prior=old.getJSONObject(i);if(prior.optString("token").equals(job.optString("token"))&&prior.optBoolean("filesCleared"))copy.put("filesCleared",true).put("cleanupPending",prior.optBoolean("cleanupPending"));}
             next.put(copy);
-            if(old!=null)for(int i=0;i<old.length()&&next.length()<20;i++)if(!old.getJSONObject(i).optString("token").equals(job.optString("token")))next.put(old.get(i));
+            if(old!=null)for(int i=0;i<old.length()&&next.length()<Math.max(20,PrintJobs.MAX_PAGES);i++)if(!old.getJSONObject(i).optString("token").equals(job.optString("token")))next.put(old.get(i));
             history.put("items",next);write(c,"history.json",history);}
     }
 }

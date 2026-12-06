@@ -27,6 +27,18 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         (self.core.data/'test.jpg').write_bytes(b'synthetic')
         job={'token':'test','phase':'printing','pages':[{'file':'test.jpg','copies':1,'sharpen':0,'media':5009}]*2}
         self.core.cancel_flags['test']=threading.Event();return job
+    async def test_connection_timeout_is_not_reported_as_status_timeout(self):
+        with patch.object(self.core,'printer',side_effect=TimeoutError('Bluetooth connection timeout')):
+            with self.assertRaisesRegex(UserError,'蓝牙连接超时'):await self.core.status()
+        self.assertFalse(self.core.device['connected'])
+
+    async def test_handshake_timeout_has_actionable_safe_message(self):
+        with patch.object(self.core,'printer',side_effect=TimeoutError('timeout [phase=handshake hello; channel=1; private-device-info]')):
+            with self.assertRaisesRegex(UserError,'未完成握手'):await self.core.status()
+        self.assertFalse(self.core.device['connected'])
+        self.assertNotIn('private-device-info',self.core.device['error'])
+        self.assertEqual(self.core.jobs,[])
+
     async def test_batch_keeps_one_channel_until_all_pages_complete(self):
         job=self.batch();self.core._active_job=job
         original=self.printer.print_photo

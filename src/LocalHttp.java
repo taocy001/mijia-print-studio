@@ -50,7 +50,7 @@ final class LocalHttp implements AutoCloseable {
   if(!ipp&&!expected.equals(r.host)&&!(s.getLocalAddress().isLoopbackAddress()&&("localhost:"+port()).equals(r.host)))throw new IOException("Invalid host");
   if(!ipp&&r.method.equals("POST")&&!Objects.equals(r.origin,"http://"+r.host))throw new IOException("Invalid origin");
   if((!ipp||legacy)&&(r.headers.containsKey("transfer-encoding")||r.headers.containsKey("expect")))throw new IOException("Unsupported transfer option");
-  int max=ipp?32*1024*1024:r.path.equals("/api/upload")?25*1024*1024:r.path.equals("/api/print")?18000000:4096;
+  int max=ipp?32*1024*1024:r.path.equals("/api/upload")?25*1024*1024:r.path.equals("/api/print")?PrintJobs.MAX_REQUEST_BYTES:4096;
   String transfer=r.headers.get("transfer-encoding");if(transfer!=null&&(!ipp||!transfer.equalsIgnoreCase("chunked")||r.headers.containsKey("content-length")))throw new IOException("Invalid transfer encoding");
   String length=r.headers.getOrDefault("content-length","0");if(!length.matches("[0-9]{1,10}"))throw new IOException("Invalid content length");long declared=Long.parseLong(length);if(declared>max||r.method.equals("GET")&&declared!=0)throw new IOException("Body too large");int len=(int)declared;
   if(r.headers.containsKey("expect")){if(!"100-continue".equalsIgnoreCase(r.headers.get("expect")))throw new IOException("Unsupported expectation");s.getOutputStream().write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII));s.getOutputStream().flush();}
